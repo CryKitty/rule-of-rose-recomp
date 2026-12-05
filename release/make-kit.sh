@@ -10,10 +10,8 @@
 #     ror_build.py  VERSION  KITHASH
 #     recomp/       the recompiler (gen.py and its modules), games.py (the table of supported
 #                   discs) and vu1extract.py
-#     rt/lib/       the runtime, compiled (every recomp/rt source that does not
-#                   include generated headers); on Windows also libpthread.a
-#     rt/src/       support.c, vu.c, interp.c (they include generated headers
-#                   and are compiled on the player's machine) and all headers
+#     rt/lib/       precompiled runtime objects; on Windows also libpthread.a
+#     rt/src/       runtime sources compiled on the player's machine and all headers
 #     vugen(.exe)   VU1 micro program -> C translator (recomp/tools/vubench.c)
 #     zig/          the C compiler (Zig, pinned)
 #     python/       a standalone Python for ror_build.py and the recompiler
@@ -48,8 +46,8 @@ W=$R/build/release/kit-$PLAT          # object files and the compiler cache of t
 export ZIG_GLOBAL_CACHE_DIR=$W/zig-cache ZIG_LOCAL_CACHE_DIR=$W/zig-cache
 mkdir -p "$W/obj" "$K/recomp" "$K/rt/lib" "$K/rt/src"
 
-# the runtime sources that include generated (game-derived) headers are compiled on the player's machine
-ONDEVICE="support.c vu.c interp.c"
+# Runtime sources compiled on the player's machine, including those that use generated headers.
+ONDEVICE="support.c vu.c interp.c iop_mc.c"
 FLAGS="-O2 -g0 -fwrapv -fno-strict-aliasing -fno-math-errno -ffp-contract=off -w -DGS_HW -I$R/recomp/rt -I$VULKAN_INC"
 cd "$R"
 srcs=()
@@ -76,7 +74,10 @@ echo "make-kit: compiling the runtime (${#srcs[@]} files)" >&2
 export CC W
 printf '%s\n' "${srcs[@]}" | xargs -P "$JOBS" -I{} bash -c 'o=$W/obj/$(basename "{}" .c).o; $CC -c "{}" -o "$o" || exit 255'
 for f in "${srcs[@]}"; do cp "$W/obj/$(basename "$f" .c).o" "$K/rt/lib/"; done
-for f in $ONDEVICE; do cp "recomp/rt/$f" "$K/rt/src/"; done
+for f in $ONDEVICE; do
+  cp "recomp/rt/$f" "$K/rt/src/"
+  rm -f "$K/rt/lib/${f%.c}.o"
+done
 cp recomp/rt/*.h "$K/rt/src/"
 if [ "$PLAT" = windows ]; then
   # the runtime uses pthreads; on Windows that is winpthreads (part of mingw-w64), which Zig does not carry

@@ -339,6 +339,10 @@ int plat_stat(const char *path, PlatStat *st) {
 int plat_mkdir(const char *path)  { wchar_t wp[WPATH]; return CreateDirectoryW(to_wide(path, wp, WPATH), 0) ? 0 : -1; }
 int plat_rmdir(const char *path)  { wchar_t wp[WPATH]; return RemoveDirectoryW(to_wide(path, wp, WPATH)) ? 0 : -1; }
 int plat_unlink(const char *path) { wchar_t wp[WPATH]; return DeleteFileW(to_wide(path, wp, WPATH)) ? 0 : -1; }
+int plat_rename(const char *from, const char *to) {
+    wchar_t wf[WPATH], wt[WPATH];
+    return MoveFileExW(to_wide(from, wf, WPATH), to_wide(to, wt, WPATH), MOVEFILE_REPLACE_EXISTING) ? 0 : -1;
+}
 struct PlatDir { HANDLE h; int first; WIN32_FIND_DATAW fd; char name[800]; };
 PlatDir *plat_opendir(const char *path) {
     char pat[WPATH]; wchar_t wp[WPATH];
