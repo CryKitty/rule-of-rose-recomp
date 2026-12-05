@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """xref.py STRING|0xADDR — find code that forms the address of a string/datum."""
+import os
 import sys
 from elf import Elf
 from r5900 import decode
 
-e = Elf(__file__.rsplit('/', 2)[0] + '/build/native/SLES_542.18')
+e = Elf(os.environ.get("ROR_ELF") or __file__.rsplit('/', 2)[0] + '/build/native/SLES_542.18')
 arg = sys.argv[1]
 targets = []
 if arg.startswith('0x'):

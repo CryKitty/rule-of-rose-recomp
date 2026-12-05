@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 from elf import Elf  # noqa: E402
 from r5900 import decode  # noqa: E402
 
-e = Elf(os.path.join(os.path.dirname(os.path.dirname(HERE)), 'build/native/SLES_542.18'))
+e = Elf(os.environ.get("ROR_ELF") or os.path.join(os.path.dirname(os.path.dirname(HERE)), 'build/native/SLES_542.18'))
 target = int(sys.argv[1], 16)
 code = [s for s in e.loads() if s.flags & 1][0]
 lo, hi = code.vaddr, code.vaddr + code.filesz

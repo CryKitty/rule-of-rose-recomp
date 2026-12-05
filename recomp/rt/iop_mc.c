@@ -131,6 +131,10 @@ void mc_call(RpcCall *rc) {
         if ((buf & 0x1FFFFFFFu) + (u64)size > RAM_SIZE) rt_fatal(rc->ctx, "mcWrite buffer outside RAM");
         res = (s32)fwrite(a + 32, 1, head, mfd[fd].f);
         if (size) res += (s32)fwrite(gptr(buf), 1, size, mfd[fd].f);
+        if (g_trace_io) {
+            rt_trace_io(rc->ctx, "MCSERV write");
+            rt_log("[mc] write fd=%u requested=%u written=%d\n", fd, head + size, res);
+        }
         break;
     }
     case 0x0A: { u32 fd = rd32(a); if (fd < MAX_MCFD && mfd[fd].f) fflush(mfd[fd].f); else res = MC_NOENT; break; }

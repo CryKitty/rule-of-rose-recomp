@@ -116,14 +116,80 @@ int rt_cpcond0(Ctx *c) { (void)c; return 1; }         /* no DMA transfer pending
 /* ---- call trace (for interpreter-vs-recompiled comparison) -------------- */
 static u64 tr_count, tr_hash = 1469598103934665603ull, tr_every, tr_from = ~0ull, tr_to;
 static int tr_on;
+/* Bounded history shared by guest contexts. I/O markers select calls from
+ * their issuing context to avoid confusing another thread's calls with callers. */
+enum { TRACE_HISTORY = 4096, TRACE_IO_CALLS = 64, TRACE_WATCH_MAX = 8 };
+typedef struct {
+    const Ctx *ctx;
+    u64 tick;
+    u32 from, target, sp, a[4];
+} TraceCall;
+static TraceCall trace_calls[TRACE_HISTORY];
+static u64 trace_calls_seen;
+static u32 trace_watch[TRACE_WATCH_MAX];
+static size_t trace_watch_count;
+int g_trace_io;
+
+void rt_trace_io(Ctx *c, const char *event) {
+    u64 newest = trace_calls_seen;
+    u64 oldest = newest > TRACE_HISTORY ? newest - TRACE_HISTORY : 0;
+    u64 matches[TRACE_IO_CALLS];
+    size_t count = 0;
+    for (u64 seq = newest; seq > oldest && count < TRACE_IO_CALLS; seq--) {
+        if (trace_calls[(seq - 1) % TRACE_HISTORY].ctx == c)
+            matches[count++] = seq;
+    }
+    rt_log("[autosave-trace] %s now=%llu ctx=%p calls=%zu\n",
+           event, (unsigned long long)g_now, (void *)c, count);
+    while (count) {
+        u64 seq = matches[--count];
+        const TraceCall *call = &trace_calls[(seq - 1) % TRACE_HISTORY];
+        rt_log("[autosave-call %llu] %08x -> %08x now=%llu sp=%08x a0=%08x a1=%08x a2=%08x a3=%08x\n",
+               (unsigned long long)seq, call->from, call->target, (unsigned long long)call->tick,
+               call->sp, call->a[0], call->a[1], call->a[2], call->a[3]);
+    }
+}
+
+void rt_trace_entry(Ctx *c, u32 entry) {
+    for (size_t i = 0; i < trace_watch_count; i++) {
+        if (trace_watch[i] != entry) continue;
+        rt_log("[autosave-watch] %08x now=%llu ctx=%p ra=%08x sp=%08x a0=%08x a1=%08x a2=%08x a3=%08x\n",
+               entry, (unsigned long long)g_now, (void *)c, GU(31), GU(29), GU(4), GU(5), GU(6), GU(7));
+        break;
+    }
+}
+
 void trace_init(void) {
-    const char *e = getenv("ROR_TRACE");
+    const char *e = getenv("ROR_TRACE_IO");
+    g_trace_io = e && !strcmp(e, "1");
+    e = getenv("ROR_TRACE_WATCH");
+    if (g_trace_io || e) {
+#ifndef ROR_TRACE
+        rt_fatal(NULL, "I/O and function-entry traces require a --trace-calls build");
+#else
+        rt_log("[autosave-trace] disc=%s\n", ror_game.serial);
+        while (e && *e) {
+            char *end;
+            unsigned long long addr = strtoull(e, &end, 16);
+            if (!addr || addr > 0xffffffffu || (addr & 3) || end == e ||
+                (*end && (*end != ',' || !end[1])) || trace_watch_count == TRACE_WATCH_MAX)
+                rt_fatal(NULL, "ROR_TRACE_WATCH expects up to eight comma-separated aligned hex addresses");
+            trace_watch[trace_watch_count++] = (u32)addr;
+            e = *end ? end + 1 : end;
+        }
+#endif
+    }
+    e = getenv("ROR_TRACE");
     if (!e) return;
     tr_on = 1; tr_every = strtoull(e, 0, 0); if (!tr_every) tr_every = 1000000;
     if ((e = getenv("ROR_TRACE_FROM"))) tr_from = strtoull(e, 0, 0);
     if ((e = getenv("ROR_TRACE_TO"))) tr_to = strtoull(e, 0, 0);
 }
 void rt_trace_call(Ctx *c, u32 from, u32 target) {
+    if (g_trace_io) {
+        trace_calls[trace_calls_seen++ % TRACE_HISTORY] =
+            (TraceCall){ c, g_now, from, target, GU(29), { GU(4), GU(5), GU(6), GU(7) } };
+    }
     if (!tr_on) return;
     u64 h = tr_hash;
     h = (h ^ from) * 1099511628211ull; h = (h ^ target) * 1099511628211ull;

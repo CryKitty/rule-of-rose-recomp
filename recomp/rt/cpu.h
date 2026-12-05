@@ -110,7 +110,16 @@ static inline void mw128(Ctx *c, u32 a, const r128 *v) {
 #if !defined(TRACE_FN) && defined(ROR_FN_CAMERA)
 struct Ctx;
 int wide_hook(struct Ctx *c, u32 entry);
-#define TRACE_FN(a) do { if ((a) == ROR_FN_CAMERA && wide_hook(c, (a))) return; } while (0)
+#ifdef ROR_TRACE
+void rt_trace_entry(Ctx *c, u32 entry);
+#define TRACE_WATCH(a) rt_trace_entry(c, (a))
+#else
+#define TRACE_WATCH(a) ((void)0)
+#endif
+#define TRACE_FN(a) do { \
+    if ((a) == ROR_FN_CAMERA && wide_hook(c, (a))) return; \
+    TRACE_WATCH(a); \
+} while (0)
 #endif
 
 /* ---- runtime services called from generated code ------------------------ */
