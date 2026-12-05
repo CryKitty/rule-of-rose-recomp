@@ -57,6 +57,7 @@ void hw_keep_generation(void);                        /* one more retained draw 
 int  hw_rt_count(void);
 void hw_tex_filter(int smooth);                       /* 1: textures created from now on get mip levels and are filtered when minified (--texture-filter smooth) */
 int  hw_tex_create(int w, int h, const uint32_t *rgba);
+void hw_tex_profile_frame(uint64_t vblank);           /* ROR_HW_TEXPROFILE interval report */
 void hw_tex_destroy(int tex);                         /* deferred until the GPU is idle */
 void hw_draw(const HwState *s, const HwVertex *v, int n);                        /* triangle list */
 void hw_flush_at(int site);                           /* submit everything and wait (site: caller's line, for statistics) */

@@ -147,6 +147,30 @@ static struct { uint32_t key; VkPipeline p; } pipes[256]; static int npipes;
 #define TICKET_BYTES 1024
 static struct { uint64_t serial; int used, w, h; } tickets[TICKETS]; static int ticket_next;
 uint64_t hw_stat_draws, hw_stat_copies, hw_stat_flushes, hw_stat_wait_ns;
+static uint64_t hw_now_ns(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
+}
+
+/* Per-vblank CPU costs on the game thread. Fence waits can overlap the
+ * measured phases, so report them separately as a subset of their time. */
+static int tex_profile_on;
+static struct {
+    uint64_t prepare_ns, allocate_ns, upload_ns, mip_ns, wait_ns, reap_ns, pixels;
+    unsigned created, reaped;
+} tex_profile;
+
+void hw_tex_profile_frame(uint64_t vblank) {
+    if (!tex_profile.created && !tex_profile.reaped) return;
+    fprintf(stderr, "[gpu-texture] vblank %llu create %u texels %llu retire %u"
+            " | prepare %.3f allocate %.3f upload %.3f mips/layout %.3f retire %.3f fence waits within create %.3f ms\n",
+            (unsigned long long)vblank, tex_profile.created, (unsigned long long)tex_profile.pixels, tex_profile.reaped,
+            tex_profile.prepare_ns / 1e6, tex_profile.allocate_ns / 1e6, tex_profile.upload_ns / 1e6,
+            tex_profile.mip_ns / 1e6, tex_profile.reap_ns / 1e6, tex_profile.wait_ns / 1e6);
+    memset(&tex_profile, 0, sizeof tex_profile);
+}
+
 static int exact_afail;
 /* pending batch */
 static TL HwState bstate; static TL size_t bfirst; static TL int bcount;
@@ -447,6 +471,7 @@ int hw_start(int scale) {
     if (nqueues > 1) vkGetDeviceQueue(dev, qfam, 1, &queues[1]);
     queue = queues[0];
     is_game = 1;
+    tex_profile_on = getenv("ROR_HW_TEXPROFILE") != 0;
     VkSamplerCreateInfo si = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
     si.magFilter = si.minFilter = VK_FILTER_NEAREST; si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     CHECK(vkCreateSampler(dev, &si, 0, &sampler));
@@ -484,12 +509,17 @@ static void wait_fence(VkFence f) {
 }
 /* Textures given up: destroy the ones no submission and no retained draw list can still use. */
 static void reap_textures(void) {
+    uint64_t started = tex_profile_on && ntex_dead ? hw_now_ns() : 0;
     int n = 0;
     for (int i = 0; i < ntex_dead; i++) {
         if ((keep_gen && keep_gen - tex_dead_gen[i] < 5) || tex_dead_serial[i] > done_serial) {
             tex_dead[n] = tex_dead[i]; tex_dead_gen[n] = tex_dead_gen[i]; tex_dead_serial[n++] = tex_dead_serial[i]; continue;
         }
         img_destroy(&texs[tex_dead[i]]); tex_used[tex_dead[i]] = 0;
+    }
+    if (started && n != ntex_dead) {
+        tex_profile.reaped += (unsigned)(ntex_dead - n);
+        tex_profile.reap_ns += hw_now_ns() - started;
     }
     ntex_dead = n;
 }
@@ -1283,10 +1313,9 @@ static struct FfxApiResource fsr_res(Img *im, uint32_t fmt, uint32_t usage) {
 }
 /* ROR_TU_TIMING=1: the GPU time of the upscaler and of frame generation alone (each submitted by itself and waited for; slows the run). */
 static int tu_timing = -1; static double tu_ms[2]; static int tu_n[2];
-static uint64_t tu_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
 static void tu_timed(int which, uint64_t t0) {
     hw_flush(); begin_cb();
-    tu_ms[which] += (double)(tu_now() - t0) / 1e6;
+    tu_ms[which] += (double)(hw_now_ns() - t0) / 1e6;
     if (++tu_n[which] == 40) { fprintf(stderr, "[gs_hw] %s: %.2f ms per picture on the GPU (mean of 40, submit and wait included)\n", which ? "frame generation" : "temporal upscaler", tu_ms[which] / 40.0); tu_ms[which] = 0; tu_n[which] = 0; }
 }
 /* ROR_HW_VRAMLOG=1: video memory of this process (VK_EXT_memory_budget) and what the vendor libraries say they use, every 64 presented pictures. */
@@ -1311,7 +1340,7 @@ static void vram_log(void) {
 /* The in-between picture of the previous upscaled picture and this one (f_out) into f_gen. 1: f_gen holds one. */
 static int fg_dispatch(const HwFsr3 *p, int rw, int rh, int reset) {
     if (!fg_ok || !fg_ctx || fg_dw != fsr_dw || fg_dh != fsr_dh || fg_rw != rw || fg_rh != rh) return 0;
-    uint64_t t0 = 0; if (tu_timing) { hw_flush(); begin_cb(); t0 = tu_now(); }
+    uint64_t t0 = 0; if (tu_timing) { hw_flush(); begin_cb(); t0 = hw_now_ns(); }
     uint32_t flags = FFX_FRAMEGENERATION_FLAG_NO_SWAPCHAIN_CONTEXT_NOTIFY | (fg_debug == 2 ? FFX_FRAMEGENERATION_FLAG_DRAW_DEBUG_TEAR_LINES : 0) | (fg_debug == 3 ? FFX_FRAMEGENERATION_FLAG_DRAW_DEBUG_VIEW : 0);
     struct FfxApiRect2D whole = { 0, 0, fsr_dw, fsr_dh };
     struct ffxConfigureDescFrameGeneration cf; memset(&cf, 0, sizeof cf);
@@ -1371,7 +1400,7 @@ int hw_fsr3_upscale(const HwFsr3 *p) {
     to_layout(&f_depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL); to_layout(&f_react, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     to_layout(&f_out, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     Img *shown = &f_out; int view = fsr_view, reset = p->reset || fsr_fresh, gen = 0;
-    uint64_t t0 = 0; if (tu_timing) { hw_flush(); begin_cb(); t0 = tu_now(); }
+    uint64_t t0 = 0; if (tu_timing) { hw_flush(); begin_cb(); t0 = hw_now_ns(); }
     if (tu_dlss && (view < 1 || view > 4)) {
         if (!dlss_eval(p, rw, rh)) return 0;
         fsr_fresh = 0;
@@ -1847,6 +1876,8 @@ const uint32_t *hw_grab_result(int *w, int *h, int *bgra) {
 static int tex_smooth;
 void hw_tex_filter(int smooth) { tex_smooth = smooth; }
 int hw_tex_create(int w, int h, const uint32_t *rgba) {
+    uint64_t started = tex_profile_on ? hw_now_ns() : 0;
+    uint64_t waits = hw_stat_wait_ns;
     int id = -1;
     for (int i = 0; i < MAX_TEX; i++) if (!tex_used[i]) { id = i; break; }
     if (id < 0) { hw_flush(); for (int i = 0; i < MAX_TEX; i++) if (!tex_used[i]) { id = i; break; } }
@@ -1854,9 +1885,12 @@ int hw_tex_create(int w, int h, const uint32_t *rgba) {
     emit_batch();
     tex_used[id] = 1;
     if (tex_smooth) { int m = w > h ? w : h; img_levels = 1; while (m > 1) { m >>= 1; img_levels++; } }
+    uint64_t ready = started ? hw_now_ns() : 0;
     img_create(&texs[id], w, h, 0, 1);
+    uint64_t allocated = started ? hw_now_ns() : 0;
     img_levels = 1;
     upload_img(&texs[id], 0, 0, w, h, rgba);
+    uint64_t uploaded = started ? hw_now_ns() : 0;
     if (texs[id].levels > 1) {
         /* Mip levels: 2x2 means made here. Colour is weighted by alpha, so that
          * the colour stored under transparent texels (often black) does not
@@ -1889,6 +1923,16 @@ int hw_tex_create(int w, int h, const uint32_t *rgba) {
         }
     }
     to_layout(&texs[id], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    if (started) {
+        uint64_t finished = hw_now_ns();
+        tex_profile.created++;
+        tex_profile.pixels += (uint64_t)w * h;
+        tex_profile.prepare_ns += ready - started;
+        tex_profile.allocate_ns += allocated - ready;
+        tex_profile.upload_ns += uploaded - allocated;
+        tex_profile.mip_ns += finished - uploaded;
+        tex_profile.wait_ns += hw_stat_wait_ns - waits;
+    }
     return id;
 }
 void hw_tex_destroy(int tex) { if (tex >= 0 && tex_used[tex] == 1) { tex_used[tex] = 2; tex_dead_gen[ntex_dead] = keep_gen; tex_dead_serial[ntex_dead] = rec_serial; tex_dead[ntex_dead++] = tex; } }
