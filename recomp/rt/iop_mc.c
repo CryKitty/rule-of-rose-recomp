@@ -76,9 +76,18 @@ void mc_call(RpcCall *rc) {
     if (getenv("ROR_NO_MC")) port = 1;           /* test switch: behave as if no card is inserted */
     if (rc->fno == 0x01) {                       /* sceMcGetInfo: { type, free, format } -> *param */
         u32 param = rd32(a + 28);
-        if (port != 0) { if (param) { p32(param, 0); p32(param + 4, 0); p32(param + 8, 0); } wr32(rc->recv, (u32)-10); return; }
-        if (param) { p32(param, 2); p32(param + 4, MC_FREE_CLUSTERS); p32(param + 8, 1); }
-        res = announced ? MC_OK : MC_CHANGED; announced = 1;
+        if (param) {
+            // Rule of Rose's libmc reads the same triple at +0x88.
+            const u32 offsets[] = { 0, 0x88 };
+            for (size_t i = 0; i < sizeof offsets / sizeof *offsets; i++) {
+                u32 out = param + offsets[i];
+                p32(out, port == 0 ? 2 : 0);
+                p32(out + 4, port == 0 ? MC_FREE_CLUSTERS : 0);
+                p32(out + 8, port == 0 ? 1 : 0);
+            }
+        }
+        if (port != 0) res = -10;
+        else { res = announced ? MC_OK : MC_CHANGED; announced = 1; }
         wr32(rc->recv, (u32)res);
         return;
     }
@@ -165,7 +174,28 @@ void mc_call(RpcCall *rc) {
         res = n;
         break;
     }
-    case 0x0E: res = MC_OK; break;               /* set file info (attributes/times): nothing to store */
+    case 0x0E: {                                 /* set file info: rename when requested */
+        if (!(rd32(a + 8) & 0x10)) break;
+        u32 entry = rd32(a + 16);
+        if (!entry) { res = MC_DENIED; break; }
+        char new_name[33] = { 0 };
+        memcpy(new_name, gptr(entry + 32), 32);
+        if (!new_name[0] || !strcmp(new_name, ".") || !strcmp(new_name, "..") ||
+            strpbrk(new_name, "/\\:")) { res = MC_DENIED; break; }
+        const char *name = (const char *)a + 20;
+        host_path(name, hp, sizeof hp);
+        const char *leaf = strrchr(hp, '/');
+#ifdef _WIN32
+        const char *backslash = strrchr(hp, '\\');
+        if (backslash && (!leaf || backslash > leaf)) leaf = backslash;
+#endif
+        if (!leaf || (size_t)(leaf - hp) < strlen(mc_root())) { res = MC_NOENT; break; }
+        char dest[sizeof hp + sizeof new_name];
+        snprintf(dest, sizeof dest, "%.*s%s", (int)(leaf - hp + 1), hp, new_name);
+        res = plat_rename(hp, dest) == 0 ? MC_OK : MC_DENIED;
+        rt_log("[mc] rename %s -> %s: %d\n", name, new_name, res);
+        break;
+    }
     case 0x0F: {                                 /* delete */
         host_path((const char *)a + 20, hp, sizeof hp);
         PlatStat st;
