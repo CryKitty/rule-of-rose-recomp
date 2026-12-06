@@ -6,6 +6,9 @@
 #include "gs.h"
 #include "plat.h"
 #include "post.h"
+#ifdef GS_HW
+#include "hw/gs_hw.h"
+#endif
 
 void pad_set_state(u16 buttons, u8 rx, u8 ry, u8 lx, u8 ly) __attribute__((weak));
 void pad_update(u64 frame, u16 kbd, int live);   /* rt/pad.c: keyboard word + gamepad -> the emulated pad */
@@ -296,6 +299,9 @@ void video_present(void) {
         if (trace && (int)frame_no >= trace && t - last > 35000000ull) { for (int i = 0; i < 16; i++) if (hw_flush_counts[i]) rt_log("        submits from line %d: %d\n", hw_flush_sites[i], hw_flush_counts[i]); }
         memset(hw_flush_counts, 0, sizeof hw_flush_counts); }
       last = t; lastc = c; lw = hw_stat_wait_ns; lf = hw_stat_flushes; }
+#ifdef GS_HW
+    hw_tex_profile_frame(frame_no);
+#endif
     /* GPU renderer presenting through its swapchain: the picture stays on the
      * GPU; it is read back only for a screenshot. */
     int shot_due = shot_every && frame_no % (u64)shot_every == 0 && frame_no >= shot_from();
