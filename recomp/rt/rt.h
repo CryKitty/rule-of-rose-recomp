@@ -61,6 +61,8 @@ extern const recomp_fn ror_fn_table[];
 /* main.c / support.c */
 void rt_fatal(Ctx *c, const char *fmt, ...) __attribute__((noreturn, format(printf, 2, 3)));
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+extern int g_trace_io;             /* opt-in call history at I/O events */
+void rt_trace_io(Ctx *c, const char *event);
 void run_guest(Ctx *c, u32 pc);   /* run from pc until the context returns to 0 */
 u32  call_guest(Ctx *c, u32 fn, u32 a0, u32 a1, u32 a2, u32 a3);
 void dump_ctx(Ctx *c);

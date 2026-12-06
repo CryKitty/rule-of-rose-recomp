@@ -138,6 +138,7 @@ static void fileio_call(RpcCall *rc) {
             for (int i = 2; i < MAX_FDS; i++) if (!fds[i].used) { fd = i; break; }
             if (fd >= 0) { fds[fd].used = 1; fds[fd].lsn = lsn; fds[fd].size = size; fds[fd].pos = 0; }
         }
+        if (g_trace_io && fd >= 0) rt_trace_io(rc->ctx, "FILEIO open");
         rt_log("[fileio] open \"%s\" mode=0x%x -> %d\n", name, rd32(a + 12), fd);
         fio_reply(rc, fd >= 0 ? fd : -2 /* ENOENT */, 0);
         break;

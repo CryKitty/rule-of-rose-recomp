@@ -180,7 +180,7 @@ def remove_stale_work(out):
     remove_tree(work)
 
 
-def check(iso, out):
+def check(iso, out, trace_calls=False):
     try:
         remove_stale_work(out)
     except BuildError:
@@ -207,6 +207,9 @@ def check(iso, out):
             say('needs build: %s changed' % {'serial': 'disc', 'elf_sha256': 'disc image', 'iso_size': 'disc image',
                                               'version': 'release', 'kit': 'runtime'}[k])
             return 1
+    if have.get('trace_calls', False) != trace_calls:
+        say('needs build: call tracing changed')
+        return 1
     say('up to date')
     return 0
 
@@ -345,7 +348,7 @@ def _on_signal(signum, frame):
     raise KeyboardInterrupt
 
 
-def build(iso, out, jobs):
+def build(iso, out, jobs, trace_calls=False):
     os.makedirs(out, exist_ok=True)
     work = os.path.join(out, '.build')
     remove_stale_work(out)
@@ -356,7 +359,7 @@ def build(iso, out, jobs):
     signal.signal(signal.SIGTERM, _on_signal)
     signal.signal(signal.SIGINT, _on_signal)
     try:
-        return build_in(iso, out, jobs, work)
+        return build_in(iso, out, jobs, work, trace_calls)
     except BaseException:
         time.sleep(0.2)                                    # compilers that were just told to stop let go of their files
         remove_tree(work)                                  # nothing made from the game is left behind
@@ -375,7 +378,7 @@ NOMINAL_S_PER_BYTE = 8.85e-6           # the recompiled code, by source size
 WARM_UP = '(warm-up link)'
 
 
-def build_in(iso, out, jobs, work):
+def build_in(iso, out, jobs, work, trace_calls=False):
     game = os.path.join(out, 'ror-game' + EXE)
     log = open(os.path.join(out, 'build.log'), 'w', encoding='utf-8')
     log.write('ror-build %s, kit %s, %s, %d jobs\n' % (kit_text('VERSION'), kit_text('KITHASH')[:16], sys.platform, jobs))
@@ -398,6 +401,10 @@ def build_in(iso, out, jobs, work):
     progress(0, 'Checking your disc')
     game_entry, elf = read_elf_from_iso(iso)
     ident = identity(iso, game_entry, elf)
+    trace_flags = ['-DROR_TRACE'] if trace_calls else []
+    if trace_calls:
+        ident['trace_calls'] = True
+        log.write('call tracing enabled\n')
     if ident['elf_sha256'] != game_entry['sha256']:
         raise BuildError('this disc (%s) is a version of the game this release does not know: its %s differs'
                          % (game_entry['serial'], game_entry['elf']))
@@ -459,7 +466,7 @@ def build_in(iso, out, jobs, work):
             return None
         obj = 'obj/' + os.path.basename(src)[:-2] + '.o'
         t0 = time.monotonic()
-        run([zig, 'cc'] + CFLAGS + ['-Irt', '-Igen', '-c', src, '-o', obj], work, env, log)
+        run([zig, 'cc'] + CFLAGS + trace_flags + ['-Irt', '-Igen', '-c', src, '-o', obj], work, env, log)
         with log_lock:
             st['n'] += 1
             st['nominal_done'] += nominal[src]
@@ -514,13 +521,14 @@ def main():
     ap.add_argument('--out', required=True, help='folder to put ror-game in (created if needed)')
     ap.add_argument('--jobs', type=int, default=0, help='compilers to run at a time (default: one per processor)')
     ap.add_argument('--check', action='store_true', help='only report whether DIR/ror-game is up to date for this image')
+    ap.add_argument('--trace-calls', action='store_true', help='instrument guest calls for ROR_TRACE diagnostics')
     a = ap.parse_args()
     iso, out = os.path.abspath(a.iso), os.path.abspath(a.out)
     try:
         if a.check:
-            return check(iso, out)
+            return check(iso, out, a.trace_calls)
         jobs = a.jobs if a.jobs > 0 else (os.cpu_count() or 2)
-        game = build(iso, out, jobs)
+        game = build(iso, out, jobs, a.trace_calls)
         say('DONE ' + game)
         return 0
     except BuildError as e:
