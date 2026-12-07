@@ -116,3 +116,11 @@ Compare `pack` time in `[gs-readback]` at matched target and wait counts,
 alongside `[stall-detail]` game-thread CPU time. A lower pack time is the
 expected improvement. The change targets readback-heavy scenes. It does
 not address the early CPU-only spikes around movie and sound setup.
+
+Read-ahead also uses CDVD seek commands as hints. A separate 4 MiB
+game-thread cache retains sectors from the latest successful fallback
+read for repeated or overlapping requests. The Disc read-ahead switch
+controls both paths. Compare `demand-sectors` and `seek-hints` on
+`[cdvd-ahead]`, the full-hit and fallback ratio, and the count and
+duration of `[iso-stall] source=cdvd` on the same route. First reads
+without a useful hint can still block.
