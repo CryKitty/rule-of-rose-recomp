@@ -133,7 +133,7 @@ int main(int argc, char **argv) {
             fprintf(stderr, "%s: this is not the Rule of Rose disc this program was made from (%s, %s)\n", iso, ror_game.serial, ror_game.region); return 1;
         }
         u8 *b = malloc(((size_t)size + 2047) & ~(size_t)2047);
-        iso_read(lsn, (size + 2047) / 2048, b);
+        iso_read(lsn, (size + 2047) / 2048, b, ISO_READ_BOOT);
         mem_load_elf_buf(b, size, ror_game.elf, &entry);
         free(b);
     }

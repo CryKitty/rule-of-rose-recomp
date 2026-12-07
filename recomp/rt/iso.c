@@ -16,18 +16,34 @@ int iso_open(const char *path) {
     iso = plat_fopen(path, "rb");
     if (!iso) return 0;
     u8 pvd[2048];
-    if (!iso_read(16, 1, pvd) || memcmp(pvd + 1, "CD001", 5) != 0) { fclose(iso); iso = 0; return 0; }
+    if (!iso_read(16, 1, pvd, ISO_READ_BOOT) || memcmp(pvd + 1, "CD001", 5) != 0) { fclose(iso); iso = 0; return 0; }
     root_lba = rd32(pvd + 156 + 2);
     root_size = rd32(pvd + 156 + 10);
     return 1;
 }
 
-int iso_read(u32 lsn, u32 count, void *dst) {
+int iso_read(u32 lsn, u32 count, void *dst, IsoReadSource source) {
     if (!iso) return 0;
     u64 started = stall_trace ? plat_time_ns() : 0;
+    u64 cpu_start = started ? plat_thread_cpu_ns() : 0;
     int seek = plat_fseek64(iso, (u64)lsn * 2048);
+    u64 sought = started ? plat_time_ns() : 0;
     size_t got = seek == 0 ? fread(dst, 2048, count, iso) : 0;
-    if (started) iso_stall_read_ns += plat_time_ns() - started;
+    if (started) {
+        u64 done = plat_time_ns();
+        iso_stall_read_ns += done - started;
+        if (done - started >= 8000000ull) {
+            static const char *const names[] = {
+                [ISO_READ_BOOT] = "boot", [ISO_READ_DIRECTORY] = "directory",
+                [ISO_READ_CDVD] = "cdvd", [ISO_READ_FILEIO] = "fileio"
+            };
+            u64 cpu = plat_thread_cpu_ns() - cpu_start;
+            rt_log("[iso-stall] tick=%llu source=%s lsn=%u sectors=%u read=%zu seek-result=%d"
+                   " | seek %.2f read %.2f thread-cpu %.2f ms\n",
+                   (unsigned long long)g_now, names[source], lsn, count, got, seek,
+                   (sought - started) / 1e6, (done - sought) / 1e6, cpu / 1e6);
+        }
+    }
     if (seek != 0) return 0;
     if (got < count) memset((u8 *)dst + got * 2048, 0, (count - got) * 2048);   /* past end: zeros */
     return 1;
@@ -58,7 +74,7 @@ int iso_find(const char *path, u32 *lsn, u32 *size) {
         while (*e && *e != '\\' && *e != '/') e++;
         int last = (*e == 0);
         u8 *dir = malloc(dir_size + 2048);
-        iso_read(dir_lba, (dir_size + 2047) / 2048, dir);
+        iso_read(dir_lba, (dir_size + 2047) / 2048, dir, ISO_READ_DIRECTORY);
         int found = 0;
         for (u32 off = 0; off < dir_size;) {
             u8 len = dir[off];
