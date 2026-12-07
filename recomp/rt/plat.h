@@ -31,7 +31,7 @@ void plat_exit_now(int code) __attribute__((noreturn));   /* no atexit handlers,
  * Also starts the sampling profiler when $ROR_PROF is set (POSIX only). */
 void plat_install_handlers(void (*on_fault)(const char *what, void *addr, int has_addr),
                            void (*on_interrupt)(const char *what));
-void prof_reset(void);                              /* drop profiler samples so far */
+void prof_frame(u64 vblank);                        /* optional CPU sample window */
 
 /* ---- guest address space ------------------------------------------------ */
 /* Reserve `total` bytes at the fixed address `base`, inaccessible, and place

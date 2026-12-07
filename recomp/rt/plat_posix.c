@@ -50,30 +50,79 @@ static void on_int(int sig) {
     _exit(72);
 }
 
-/* ROR_PROF=file: sampling profiler (1 kHz of CPU time); raw program counters
- * are written at exit and resolved by recomp/tools/prof.py. */
-static u64 *prof_buf; static size_t prof_n; static const char *prof_path;
+/* ROR_PROF=file: sample CPU time on the game thread only. The first
+ * saved address is the runtime address of rt_lookup for PIE relocation. */
 #define PROF_MAX (1u << 21)
+static u64 *prof_buf;
+static volatile sig_atomic_t prof_n, prof_active;
+static const char *prof_path;
+static u64 prof_from, prof_to;
+static timer_t prof_timer;
+static int prof_timer_ready, prof_written;
 static void on_prof(int sig, siginfo_t *si, void *ucv) {
     (void)sig; (void)si;
-    if (prof_n < PROF_MAX) prof_buf[prof_n++] = (u64)((ucontext_t *)ucv)->uc_mcontext.gregs[REG_RIP];
+    sig_atomic_t n = prof_n;
+    if (prof_active && n < (sig_atomic_t)PROF_MAX) {
+        prof_buf[n] = (u64)((ucontext_t *)ucv)->uc_mcontext.gregs[REG_RIP];
+        prof_n = n + 1;
+    }
 }
 static void prof_write(void) {
-    FILE *f = fopen(prof_path, "wb");
-    if (f) { fwrite(prof_buf, 8, prof_n, f); fclose(f); }
+    if (!prof_timer_ready || prof_written) return;
+    prof_active = 0;
+    timer_delete(prof_timer);
+    prof_written = 1;
+    FILE *f = plat_fopen(prof_path, "wb");
+    if (!f) { rt_log("[profile] cannot write CPU samples to %s\n", prof_path); return; }
+    size_t n = (size_t)prof_n;
+    size_t written = fwrite(prof_buf, sizeof *prof_buf, n, f);
+    int closed = fclose(f);
+    if (written != n || closed != 0) rt_log("[profile] failed to write all CPU samples\n");
+    else rt_log("[profile] game-thread CPU samples=%zu from=%llu to=%llu\n", n - 1,
+                (unsigned long long)prof_from, (unsigned long long)prof_to);
 }
-void prof_reset(void) { if (prof_buf) prof_n = 1; }   /* drop samples so far (ROR_PROF_FROM=frame) */
+static void prof_start(void) {
+    const struct itimerspec it = { { 0, 1000000 }, { 0, 1000000 } };
+    prof_active = 1;
+    if (timer_settime(prof_timer, 0, &it, 0) != 0) {
+        prof_active = 0;
+        rt_log("[profile] could not start game-thread CPU timer\n");
+    }
+}
+void prof_frame(u64 vblank) {
+    if (!prof_timer_ready || prof_written) return;
+    if (prof_to && vblank == prof_to) prof_write();
+    else if (vblank == prof_from) prof_start();
+}
 static void prof_init(void) {
     prof_path = getenv("ROR_PROF");
-    if (!prof_path) return;
-    prof_buf = malloc(PROF_MAX * 8);
-    prof_buf[prof_n++] = (u64)&rt_lookup;         /* header: lets prof.py find the load address */
-    struct sigaction sa; memset(&sa, 0, sizeof sa);
-    sa.sa_sigaction = on_prof; sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART;
-    sigaction(SIGPROF, &sa, 0);
-    struct itimerval it = { { 0, 1000 }, { 0, 1000 } };
-    setitimer(ITIMER_PROF, &it, 0);
+    if (!prof_path || !*prof_path) return;
+    const char *from = getenv("ROR_PROF_FROM"), *to = getenv("ROR_PROF_TO");
+    prof_from = from ? strtoull(from, NULL, 10) : 0;
+    prof_to = to ? strtoull(to, NULL, 10) : 0;
+    if (prof_to && prof_to <= prof_from) {
+        rt_log("[profile] ROR_PROF_TO must be after ROR_PROF_FROM\n");
+        return;
+    }
+    prof_buf = malloc(PROF_MAX * sizeof *prof_buf);
+    if (!prof_buf) { rt_log("[profile] could not allocate the sample buffer\n"); return; }
+    prof_buf[0] = (u64)&rt_lookup;
+    prof_n = 1;
+    struct sigaction sa = {0};
+    sa.sa_sigaction = on_prof;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART;
+    sigemptyset(&sa.sa_mask);
+    struct sigevent event = { .sigev_notify = SIGEV_THREAD_ID, .sigev_signo = SIGPROF };
+    event._sigev_un._tid = gettid();
+    if (sigaction(SIGPROF, &sa, NULL) != 0 ||
+        timer_create(CLOCK_THREAD_CPUTIME_ID, &event, &prof_timer) != 0) {
+        rt_log("[profile] game-thread CPU timer unavailable\n");
+        free(prof_buf);
+        return;
+    }
+    prof_timer_ready = 1;
     atexit(prof_write);
+    if (!prof_from) prof_start();
 }
 void plat_install_handlers(void (*on_fault)(const char *, void *, int), void (*on_interrupt)(const char *)) {
     fault_cb = on_fault; int_cb = on_interrupt;
