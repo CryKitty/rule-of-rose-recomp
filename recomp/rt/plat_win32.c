@@ -277,6 +277,12 @@ u64 plat_cpu_ns(void) {
     u64 kk = ((u64)k.dwHighDateTime << 32) | k.dwLowDateTime, uu = ((u64)u.dwHighDateTime << 32) | u.dwLowDateTime;
     return (kk + uu) * 100;
 }
+u64 plat_thread_cpu_ns(void) {
+    FILETIME c, e, k, u;
+    if (!GetThreadTimes(GetCurrentThread(), &c, &e, &k, &u)) return 0;
+    u64 kk = ((u64)k.dwHighDateTime << 32) | k.dwLowDateTime, uu = ((u64)u.dwHighDateTime << 32) | u.dwLowDateTime;
+    return (kk + uu) * 100;
+}
 /* The game thread and, with frame interpolation, the presenter are both busy most of the time. When the
  * scheduler puts them on the two logical processors of one core, each runs at little more than half speed
  * and the game drops into slow motion in heavy scenes (seen in about one run in four on a 12-core

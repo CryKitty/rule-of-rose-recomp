@@ -4,6 +4,7 @@
  * controller), and can save PNG screenshots (used for testing without a
  * display). */
 #include "gs.h"
+#include "iop.h"
 #include "plat.h"
 #include "post.h"
 #ifdef GS_HW
@@ -286,22 +287,73 @@ static void perf_tick(void) {
     t->starved += a->starved; if (a->amin < t->amin) t->amin = a->amin;
     memset(a, 0, sizeof *a); a->amin = 100.0;
 }
+/* ROR_STALLTRACE=first_vblank. A sample describes the interval ending at
+ * the given vblank. Wall-time buckets are disjoint. ISO and swapchain times
+ * are nested within those buckets. Thread CPU covers the entire interval. */
+static int stall_trace = -1;
+static u64 stall_clock(void) { return stall_trace > 0 ? plat_time_ns() : 0; }
+static struct {
+    u64 diagnostics, audio, window, sleep, sleep_late, video_end;
+} stall_phase;
+
+static void stall_report(u64 now, u64 cpu, u64 thread) {
+    static u64 prev, prev_cpu, prev_thread, prev_fence, prev_submits, prev_iso;
+#ifdef GS_HW
+    static u64 prev_acquire, prev_present;
+#endif
+    extern u64 hw_stat_flushes __attribute__((weak));
+    extern int hw_flush_sites[16], hw_flush_counts[16];
+    if (now) {
+        u64 fence = &hw_stat_wait_ns ? hw_stat_wait_ns : 0;
+        u64 submits = &hw_stat_flushes ? hw_stat_flushes : 0;
+        u64 iso = iso_stall_read_ns;
+#ifdef GS_HW
+        u64 acquire = hw_stall_acquire_ns, present = hw_stall_present_ns;
+#endif
+        if (frame_no >= (u64)stall_trace && prev && now - prev > 35000000ull) {
+            rt_log("[stall] vblank %llu came %.1f ms after the previous one (process cpu in between %.1f ms; waiting for the GPU %.1f ms in %llu submits)\n",
+                   (unsigned long long)frame_no, (now - prev) / 1e6, (cpu - prev_cpu) / 1e6,
+                   (fence - prev_fence) / 1e6, (unsigned long long)(submits - prev_submits));
+            u64 video = stall_phase.video_end - prev;
+            u64 measured = stall_phase.diagnostics + stall_phase.audio + stall_phase.window + stall_phase.sleep;
+            rt_log("[stall-detail] vblank %llu game-thread cpu %.2f | outside video %.2f diagnostics %.2f audio %.2f window %.2f other video %.2f sleep %.2f (late %.2f) | ISO read %.2f ms\n",
+                   (unsigned long long)frame_no, (thread - prev_thread) / 1e6,
+                   (now - stall_phase.video_end) / 1e6, stall_phase.diagnostics / 1e6,
+                   stall_phase.audio / 1e6, stall_phase.window / 1e6, (video - measured) / 1e6,
+                   stall_phase.sleep / 1e6, stall_phase.sleep_late / 1e6, (iso - prev_iso) / 1e6);
+#ifdef GS_HW
+            rt_log("[stall-wsi] vblank %llu acquire %.2f queue present including lock %.2f ms\n",
+                   (unsigned long long)frame_no, (acquire - prev_acquire) / 1e6, (present - prev_present) / 1e6);
+#endif
+            for (int i = 0; i < 16; i++) if (hw_flush_counts[i])
+                rt_log("        submits from line %d: %d\n", hw_flush_sites[i], hw_flush_counts[i]);
+        }
+        prev = now; prev_cpu = cpu; prev_thread = thread;
+        prev_fence = fence; prev_submits = submits; prev_iso = iso;
+#ifdef GS_HW
+        prev_acquire = acquire; prev_present = present;
+#endif
+    }
+}
+
 void video_present(void) {
     u32 *px = 0; int w = 0, h = 0;
     frame_no++;
+    if (stall_trace < 0) {
+        const char *e = getenv("ROR_STALLTRACE");
+        stall_trace = e ? atoi(e) : 0;
+    }
+    u64 stall_start = stall_clock();
+    u64 stall_cpu = stall_start ? plat_cpu_ns() : 0;
+    u64 stall_thread = stall_start ? plat_thread_cpu_ns() : 0;
     perf_tick();
+    stall_report(stall_start, stall_cpu, stall_thread);
     u64 perf_in = plat_time_ns(), perf_gw = &hw_stat_wait_ns ? hw_stat_wait_ns : 0;
-    { static int trace = -1; static u64 last, lastc; u64 t = plat_time_ns(), c = plat_cpu_ns();      /* ROR_STALLTRACE=frame: log late vblanks */
-      if (trace < 0) trace = getenv("ROR_STALLTRACE") ? atoi(getenv("ROR_STALLTRACE")) : 0;
-      extern u64 hw_stat_wait_ns, hw_stat_flushes __attribute__((weak)); static u64 lw, lf;
-      if (trace && (int)frame_no >= trace && last && t - last > 35000000ull) rt_log("[stall] vblank %llu came %.1f ms after the previous one (process cpu in between %.1f ms; waiting for the GPU %.1f ms in %llu submits)\n", (unsigned long long)frame_no, (t - last) / 1e6, (c - lastc) / 1e6, (hw_stat_wait_ns - lw) / 1e6, (unsigned long long)(hw_stat_flushes - lf));
-      { extern int hw_flush_sites[16], hw_flush_counts[16];
-        if (trace && (int)frame_no >= trace && t - last > 35000000ull) { for (int i = 0; i < 16; i++) if (hw_flush_counts[i]) rt_log("        submits from line %d: %d\n", hw_flush_sites[i], hw_flush_counts[i]); }
-        memset(hw_flush_counts, 0, sizeof hw_flush_counts); }
-      last = t; lastc = c; lw = hw_stat_wait_ns; lf = hw_stat_flushes; }
+    { extern int hw_flush_counts[16]; memset(hw_flush_counts, 0, sizeof hw_flush_counts); }
 #ifdef GS_HW
     hw_tex_profile_frame(frame_no);
 #endif
+    if (stall_start) stall_phase.diagnostics = plat_time_ns() - stall_start;
     /* GPU renderer presenting through its swapchain: the picture stays on the
      * GPU; it is read back only for a screenshot. */
     int shot_due = shot_every && frame_no % (u64)shot_every == 0 && frame_no >= shot_from();
@@ -314,7 +366,9 @@ void video_present(void) {
     }
     if (!gpu || shot_due || (want_window && win_open && !gpu_swap)) have = gs_get_frame(&px, &w, &h);
     else if (!gpu_swap) gs_hw_show(0, 0, 0, 0, 0, 0, 0, 0, 64);          /* no window: just let the GPU finish the frame */
+    u64 audio_start = stall_clock();
     audio_frame();
+    if (audio_start) stall_phase.audio = plat_time_ns() - audio_start;
     if (frame_no % 500 == 0 && getenv("ROR_FPSLOG")) {            /* unthrottled speed per 500 frames */
         static u64 last, lastc; u64 now = plat_time_ns(), nowc = plat_cpu_ns();
         if (last) {
@@ -356,6 +410,7 @@ void video_present(void) {
     if (fast_until < 0) { const char *e = getenv("ROR_FAST_UNTIL"); fast_until = e ? (s64)strtoll(e, 0, 10) : 0; }
     int fast = fast_until > 0 && (s64)frame_no < fast_until;
     int shot_now = have && post_shots && shot_every && frame_no % (u64)shot_every == 0 && frame_no >= shot_from(), posted = 0;
+    u64 window_start = stall_clock();
     if (want_window && !fast) {
         if (!win_open) {
             if (vwin_open(sw, sh, want_fullscreen)) {
@@ -412,6 +467,8 @@ void video_present(void) {
             vwin_flush();
         }
     }
+    if (window_start) stall_phase.window = plat_time_ns() - window_start;
+    stall_phase.sleep = stall_phase.sleep_late = 0;
     { static s64 bench_from = -2;                    /* ROR_POSTBENCH=frame: headless, post-process every frame from there on (timing) */
       if (bench_from == -2) { const char *e = getenv("ROR_POSTBENCH"); bench_from = e ? (s64)strtoll(e, 0, 10) : -1; }
       if (bench_from >= 0 && (s64)frame_no >= bench_from) shot_now |= 2; }
@@ -481,8 +538,18 @@ void video_present(void) {
                 last_skipped = sk;
             }
         }
-        if (ahead > 0) { plat_sleep_until(pace_next); perf_sleep_ns += plat_time_ns() - now; }
+        if (ahead > 0) {
+            u64 sleep_start = stall_clock();
+            plat_sleep_until(pace_next);
+            u64 wake = plat_time_ns();
+            perf_sleep_ns += wake - now;
+            if (sleep_start) {
+                stall_phase.sleep = wake - sleep_start;
+                stall_phase.sleep_late = wake > pace_next ? wake - pace_next : 0;
+            }
+        }
         else if (ahead < -200000000ll) pace_next = now;
         if (ahead < 0) perf_slip = (u64)-ahead;
     }
+    stall_phase.video_end = stall_clock();
 }

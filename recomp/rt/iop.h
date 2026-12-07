@@ -39,6 +39,7 @@ void dbc_call(RpcCall *rc);
 void mc_call(RpcCall *rc);
 
 /* iso.c */
+extern u64 iso_stall_read_ns;       /* ROR_STALLTRACE elapsed host read time */
 int iso_open(const char *path);
 int iso_read(u32 lsn, u32 count, void *dst);
 int iso_find(const char *path, u32 *lsn, u32 *size);
