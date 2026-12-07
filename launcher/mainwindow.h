@@ -180,6 +180,7 @@ private:
     QLabel *m_resLabel = nullptr, *m_sharpLabel = nullptr;
     Toggle *m_sound = nullptr;
     Toggle *m_memcard = nullptr;
+    Toggle *m_skipSplash = nullptr;
     Toggle *m_cdvdAhead = nullptr;
     Toggle *m_batchReadback = nullptr;
     Overlay *m_options = nullptr;

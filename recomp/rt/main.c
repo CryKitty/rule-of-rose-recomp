@@ -9,6 +9,7 @@ void install_signal_handlers(void);
 void crash_test(void);
 void trace_init(void);
 void video_config(int window, int shots, int frames, int nosync);
+void video_skip_splash(int enabled);
 void video_script(const char *s);
 int  video_option(const char *name, const char *value);
 int  pad_option(const char *name, const char *value);
@@ -56,6 +57,7 @@ static void usage(const char *prog) {
         "          [--texture-filter auto|original|smooth]   (GPU renderer: smooth filters distant textures; auto = smooth from --internal 2 on a discrete graphics card)\n"
         "          [--pad auto|off|xinput|playstation] [--pad-deadzone 0-90]   (gamepad; stick dead zone in percent, default 24)\n"
         "          [--cdvd-read-ahead on|off] [--batch-gs-readback on|off]   (default on)\n"
+        "          [--skip-splash on|off]   (USA splash fast-forward, default on)\n"
         "          [--no-window] [--no-sync] [--frames N] [--shots N] [--post-shots] [--script s] [--elf path] [--interp (alone: CPU interpreter)] [-v]\n", prog);
 }
 
@@ -88,6 +90,11 @@ int main(int argc, char **argv) {
             const char *mode = argv[++i];
             if (strcmp(mode, "on") && strcmp(mode, "off")) { usage(argv[0]); return 2; }
             gs_batch_readback(!strcmp(mode, "on"));
+        }
+        else if (!strcmp(argv[i], "--skip-splash") && i + 1 < argc) {
+            const char *mode = argv[++i];
+            if (strcmp(mode, "on") && strcmp(mode, "off")) { usage(argv[0]); return 2; }
+            video_skip_splash(!strcmp(mode, "on"));
         }
         else if (!strcmp(argv[i], "--no-window")) window = 0;
         else if (!strcmp(argv[i], "--script") && i + 1 < argc) video_script(argv[++i]);

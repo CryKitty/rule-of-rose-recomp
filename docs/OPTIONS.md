@@ -124,3 +124,20 @@ controls both paths. Compare `demand-sectors` and `seek-hints` on
 `[cdvd-ahead]`, the full-hit and fallback ratio, and the count and
 duration of `[iso-stall] source=cdvd` on the same route. First reads
 without a useful hint can still block.
+
+### USA splash fast-forward
+
+**Game → Fast-forward USA splash screens** defaults to On
+(`game/skip_splash`, `--skip-splash on|off`). On SLUS-21448 it drops the
+runtime's pacing sleeps and speaker output during the first 2,099
+vblanks of an interactive boot. The window, live input, guest startup,
+and sound mixing continue. Keyboard input can end fast-forward early.
+Presentation and guest CPU cost still limit speed. The title still
+requires the game's normal Start press. Other editions and scripted,
+screenshot or headless runs use their usual timing.
+
+Compare power-on to title time with the same Deck settings and option on
+and off. Check the `[boot] splash fast-forward ended` line and confirm
+that the missing-card prompt still accepts input, the title waits for
+Start, and a manual Load Game works. Also check the no-input boot and a
+boot where the player presses Start during the logos.

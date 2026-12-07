@@ -550,6 +550,7 @@ QWidget *MainWindow::buildOptions()
     m_sound = new Toggle;
     m_memcard = new Toggle;
     m_cdvdAhead = new Toggle;
+    m_skipSplash = new Toggle;
     m_batchReadback = new Toggle;
     m_pad = new Segmented({"Auto", "Xbox", "PlayStation", "Off"});
     row(g, 0, "Sound", m_sound);
@@ -559,16 +560,19 @@ QWidget *MainWindow::buildOptions()
                            &m_deadzoneLabel);
     row(g, 4, "Disc read-ahead", m_cdvdAhead);
     row(g, 5, "Batch GPU readbacks", m_batchReadback);
-    helper(g, 6 * rowH + 2, "Auto: an Xbox-style pad if there is one, else a PlayStation pad. The keyboard always works.");
-    helper(g, 6 * rowH + 24, "Without a card the game cannot save or load. Saves are kept in");
+    row(g, 6, "Fast-forward USA splash screens", m_skipSplash);
+    helper(g, 7 * rowH + 2, "Without a card the game cannot save or load. Saves are kept in");
     m_savePath = makeLabel(g, serif(15, Italic, 0.2), chalkDim);
-    m_savePath->setGeometry(0, 6 * rowH + 46, w, 22);
+    m_savePath->setGeometry(0, 7 * rowH + 24, w, 22);
     setElided(m_savePath, QDir::toNativeSeparators(saveDir()), Qt::ElideMiddle);
     m_sound->setChecked(s.value("game/sound", true).toBool());
     m_memcard->setChecked(s.value("game/memcard", true).toBool());
     m_batchReadback->setChecked(s.value("video/batch_gs_readback", true).toBool());
     connect(m_batchReadback, &QAbstractButton::toggled, this,
             [](bool on) { QSettings().setValue("video/batch_gs_readback", on); });
+    m_skipSplash->setChecked(s.value("game/skip_splash", true).toBool());
+    connect(m_skipSplash, &QAbstractButton::toggled, this,
+            [](bool on) { QSettings().setValue("game/skip_splash", on); });
     m_cdvdAhead->setChecked(s.value("game/cdvd_read_ahead", true).toBool());
     connect(m_cdvdAhead, &QAbstractButton::toggled, this,
             [](bool on) { QSettings().setValue("game/cdvd_read_ahead", on); });
@@ -800,6 +804,8 @@ QStringList MainWindow::gameArguments() const
     // Only a choice the player made is passed; otherwise the game decides.
     if (gpu && QSettings().contains("video/texture_filter"))
         args << "--texture-filter" << (m_texSmooth->isChecked() ? "smooth" : "original");
+    if (!m_skipSplash->isChecked())
+        args << "--skip-splash" << "off";
     if (!m_cdvdAhead->isChecked())
         args << "--cdvd-read-ahead" << "off";
     if (m_pad->current() > 0)                // Auto is the game's default
