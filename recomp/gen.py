@@ -316,6 +316,8 @@ def main():
                 f'#define ROR_GAME_NTSC {1 if game["video"] == "NTSC" else 0}\n'
                 f'#define ROR_FN_CAMERA 0x{game["fn_camera"]:x}u\n'
                 f'#define ROR_GUARD_BAND 0x{game["guard_band"]:x}u\n'
+                f'#define ROR_FN_AREA_ENTRY 0x{game.get("fn_area_entry", 0):x}u\n'
+                f'#define ROR_FN_PLAYER_CONTROL 0x{game.get("fn_player_control", 0):x}u\n'
                 '#include "cpu.h"\n')
         f.write('#define MUSTTAIL __attribute__((musttail))\n'
                 '#ifndef TRACE_FN\n#define TRACE_FN(a)\n#endif\n'

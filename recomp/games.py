@@ -13,6 +13,8 @@ release/ror_build.py look their entries up here.
   region, video  for messages; video also selects the timing of the runtime (PAL: 50 Hz, 312 lines;
                  NTSC: 59.94 Hz, 262.5 lines)
   fn_camera      the function that builds a camera (rt/wide.c hooks it)
+  fn_area_entry, fn_player_control
+                 optional verified autosave hook sites (no enabled editions yet)
   guard_band     address of the two floats holding the guard band's x limits (rt/wide.c)
   fn_vu1_upload  the function that sends the VU1 micro program (tools/vu1extract.py)
 """

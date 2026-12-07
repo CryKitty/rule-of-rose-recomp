@@ -3,6 +3,7 @@
 #include "rt.h"
 #include "iop.h"
 #include "gs.h"
+#include "autosave.h"
 #include "plat.h"
 
 void install_signal_handlers(void);
@@ -56,6 +57,7 @@ static void usage(const char *prog) {
         "          [--texture-filter auto|original|smooth]   (GPU renderer: smooth filters distant textures; auto = smooth from --internal 2 on a discrete graphics card)\n"
         "          [--pad auto|off|xinput|playstation] [--pad-deadzone 0-90]   (gamepad; stick dead zone in percent, default 24)\n"
         "          [--cdvd-read-ahead on|off] [--batch-gs-readback on|off]   (default on)\n"
+        "          [--autosave on|off]   (default off, requires a verified disc adapter)\n"
         "          [--no-window] [--no-sync] [--frames N] [--shots N] [--post-shots] [--script s] [--elf path] [--interp (alone: CPU interpreter)] [-v]\n", prog);
 }
 
@@ -63,6 +65,7 @@ int main(int argc, char **argv) {
     const char *elf = 0;
     const char *insn = ror_game.ntsc ? "build/recomp/ntsc/gen/insn.bin" : "build/recomp/gen/insn.bin";   /* --interp, developer builds: the tables gen.py wrote */
     int window = 1, nosync = 0, shots = 0, frames = 0;
+    int autosave = 0;
     plat_init(&argc, &argv);
     { int wide_set(const char *v); const char *w = plat_getenv("ROR_WIDE"); if (w && !wide_set(w)) fprintf(stderr, "ROR_WIDE: bad value %s\n", w); }
     {   void vi_set_mode(int mode); const char *m = plat_getenv("ROR_INTERP");       /* as --interp auto|inputs|pairs (the command line wins) */
@@ -88,6 +91,11 @@ int main(int argc, char **argv) {
             const char *mode = argv[++i];
             if (strcmp(mode, "on") && strcmp(mode, "off")) { usage(argv[0]); return 2; }
             gs_batch_readback(!strcmp(mode, "on"));
+        }
+        else if (!strcmp(argv[i], "--autosave") && i + 1 < argc) {
+            const char *mode = argv[++i];
+            if (strcmp(mode, "on") && strcmp(mode, "off")) { usage(argv[0]); return 2; }
+            autosave = !strcmp(mode, "on");
         }
         else if (!strcmp(argv[i], "--no-window")) window = 0;
         else if (!strcmp(argv[i], "--script") && i + 1 < argc) video_script(argv[++i]);
@@ -123,6 +131,7 @@ int main(int argc, char **argv) {
     if (plat_getenv("ROR_PAD_SELFTEST")) { int ps_selftest(void); return ps_selftest() ? 1 : 0; }   /* rt/pad_ps.c: report parsers */
     install_signal_handlers();
     trace_init();
+    autosave_configure(autosave, NULL);   /* no disc has verified guest hooks yet */
     mem_init();
     crash_test();
     if (!iso) iso = find_iso();

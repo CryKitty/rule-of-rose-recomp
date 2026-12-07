@@ -116,9 +116,19 @@ void rt_trace_entry(Ctx *c, u32 entry);
 #else
 #define TRACE_WATCH(a) ((void)0)
 #endif
+#if ROR_FN_AREA_ENTRY && ROR_FN_PLAYER_CONTROL
+void autosave_guest_entry(Ctx *ctx, int entering);
+#define TRACE_AUTOSAVE(a) do { \
+    if ((a) == ROR_FN_AREA_ENTRY) autosave_guest_entry(c, 1); \
+    if ((a) == ROR_FN_PLAYER_CONTROL) autosave_guest_entry(c, 0); \
+} while (0)
+#else
+#define TRACE_AUTOSAVE(a) ((void)0)
+#endif
 #define TRACE_FN(a) do { \
     if ((a) == ROR_FN_CAMERA && wide_hook(c, (a))) return; \
     TRACE_WATCH(a); \
+    TRACE_AUTOSAVE(a); \
 } while (0)
 #endif
 

@@ -179,6 +179,7 @@ private:
            *m_saturation = nullptr, *m_bloom = nullptr;
     QLabel *m_resLabel = nullptr, *m_sharpLabel = nullptr;
     Toggle *m_sound = nullptr;
+    Toggle *m_autosave = nullptr;
     Toggle *m_memcard = nullptr;
     Toggle *m_cdvdAhead = nullptr;
     Toggle *m_batchReadback = nullptr;

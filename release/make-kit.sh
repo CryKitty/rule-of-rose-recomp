@@ -47,7 +47,7 @@ export ZIG_GLOBAL_CACHE_DIR=$W/zig-cache ZIG_LOCAL_CACHE_DIR=$W/zig-cache
 mkdir -p "$W/obj" "$K/recomp" "$K/rt/lib" "$K/rt/src"
 
 # Runtime sources compiled on the player's machine, including those that use generated headers.
-ONDEVICE="support.c vu.c interp.c iop_mc.c"
+ONDEVICE="support.c vu.c interp.c iop_mc.c autosave.c"
 FLAGS="-O2 -g0 -fwrapv -fno-strict-aliasing -fno-math-errno -ffp-contract=off -w -DGS_HW -I$R/recomp/rt -I$VULKAN_INC"
 cd "$R"
 srcs=()
