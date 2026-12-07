@@ -92,6 +92,7 @@ static void cdvd_search_call(RpcCall *rc) {
     u32 dest = rd32(rc->send + rc->send_size - 4);
     u32 lsn, size;
     int ok = iso_find(name, &lsn, &size);
+    if (g_trace_io) rt_trace_io(rc->ctx, "CDVD search");
     rt_log("[cdvd] search \"%s\" -> %s", name, ok ? "found" : "NOT FOUND");
     if (ok) {
         rt_log(" lsn=%u size=%u\n", lsn, size);
