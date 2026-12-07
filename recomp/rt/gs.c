@@ -2103,7 +2103,8 @@ static int hw_tx_rt = -1, hw_tx_x, hw_tx_y, hw_tx_w, hw_tx_h;
 static int hw_clut_ticket[64];
 static u32 *hw_frame_px; static size_t hw_frame_cap;
 static u64 hw_stat_downloads, hw_stat_lines;
-static int batch_readback = 1, report_readback;
+static int batch_readback = 1, report_readback, scalar_readback;
+static u64 readback_pack_ns;
 static u32 readback_targets, readback_waits;
 
 static void tex_hw_forget(TexEnt *e) { if (e->hw_valid) { hw_tex_destroy(e->hwtex); e->hw_valid = 0; hwi_texgone++; } }
@@ -3317,14 +3318,41 @@ static void hwg_rt_sync(HRt *r) {
     free(tmp);
     r->cx1 = r->cx0 = 0;
 }
+/* 32-bit targets begin on a 64x32 GS page boundary. Walk one
+ * destination page at a time to keep stores local and reuse the swizzle
+ * table. Later page rows retain the original VRAM wraparound order. */
+static void hwg_pack_download(HRt *r, const u32 *pixels) {
+    u32 width = r->fbw * 64;
+    u32 first_page = r->fbp >> 5;
+    for (u32 y = 0; y < (u32)r->rows; y += 32) {
+        u32 rows = (u32)r->rows - y;
+        if (rows > 32) rows = 32;
+        for (u32 col = 0; col < r->fbw; col++) {
+            u32 index = (first_page + (y >> 5) * r->fbw + col) & 511;
+            u32 *page = vram + index * 2048;
+            for (u32 row = 0; row < rows; row++) {
+                const u32 *line = pixels + (size_t)(y + row) * width + col * 64;
+                for (u32 x = 0; x < 64; x++) page[swz32[row][x]] = line[x];
+            }
+            page_gen[index] += rows;
+        }
+    }
+}
+
 /* Materialize in target order so overlapping VRAM pages retain the same
  * ownership as sequential downloads. */
 static void hwg_apply_download(HRt *r, const u32 *pixels) {
-    int w = (int)r->fbw * 64;
-    for (int y = 0; y < r->rows; y++) {
-        for (int x = 0; x < w; x++) vram[a32(swz32, r->fbp, r->fbw, (u32)x, (u32)y)] = pixels[y * w + x];
-        xfer_bump(PSMCT32, r->fbp, r->fbw, 0, (u32)w - 1, (u32)y);
+    u64 started = report_readback ? plat_time_ns() : 0;
+    if (batch_readback && !scalar_readback && !(r->fbp & 31)) {
+        hwg_pack_download(r, pixels);
+    } else {
+        int w = (int)r->fbw * 64;
+        for (int y = 0; y < r->rows; y++) {
+            for (int x = 0; x < w; x++) vram[a32(swz32, r->fbp, r->fbw, (u32)x, (u32)y)] = pixels[y * w + x];
+            xfer_bump(PSMCT32, r->fbp, r->fbw, 0, (u32)w - 1, (u32)y);
+        }
     }
+    if (started) readback_pack_ns += plat_time_ns() - started;
     r->gpu_dirty = 0; state_dirty = 1; hw_stat_downloads++;
     readback_targets++;
 }
@@ -4280,8 +4308,9 @@ void gs_vblank(int start) {
         g_gs_frames++;
 #ifdef GS_HW
         if (report_readback && readback_targets)
-            rt_log("[gs-readback] vblank %llu targets %u waits %u\n",
-                   (unsigned long long)g_gs_frames, readback_targets, readback_waits);
+            rt_log("[gs-readback] vblank %llu targets %u waits %u pack %.3f ms\n",
+                   (unsigned long long)g_gs_frames, readback_targets, readback_waits, readback_pack_ns / 1e6);
+        readback_pack_ns = 0;
         readback_targets = readback_waits = 0;
 #endif
         q_publish();
@@ -4503,6 +4532,7 @@ void gs_init(void) {
 #ifdef GS_HW
     const char *stall_trace = getenv("ROR_STALLTRACE");
     report_readback = stall_trace && atoi(stall_trace) > 0;
+    scalar_readback = getenv("ROR_GS_READBACK_SCALAR") != 0;
 #endif
 #ifdef GS_HW
     {   const char *e = getenv("ROR_GS_HW");        /* replay tool: internal resolution scale; unset or 0: software */
