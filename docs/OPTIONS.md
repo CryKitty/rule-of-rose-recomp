@@ -73,3 +73,21 @@ four folders above it.
 | `ROR_WIDE=16:9` | same as `--wide` (the command line wins) |
 | `ROR_INTERP=auto\|inputs\|pairs` | same as `--interp` (the command line wins) |
 | `ROR_INTERP_KEYS=0..7` | `--interp inputs`: additionally run the game's geometry program again at that many times between two game frames, on worker threads, with interpolated camera and object matrices, and move vertices through those exact positions instead of in a straight line. Default 0: measured over the test walks the straight line is within 0.2 PS2 pixels of the exact position for 99.9 % of the vertices, and the extra work makes presentation slightly less even |
+
+### Disc read-ahead
+
+**Game → Disc read-ahead** defaults to On (`game/cdvd_read_ahead`,
+`--cdvd-read-ahead on|off`). A host worker reads ahead of CDVD data
+requests into two 8 MiB windows. The game thread copies ready data and
+uses the original synchronous read for any missing sectors. This keeps
+guest buffer writes and simulated RPC completion in their original order.
+Random seeks and the first read in a new extent can still block.
+
+To compare on Deck, keep the route and video settings fixed and run with
+`ROR_STALLTRACE=1 ROR_PERFLOG=2` with read-ahead On and Off. Compare the
+`[iso-stall] source=cdvd` durations and the ISO-read field in the matching
+`[stall-detail]` intervals. With On, `[cdvd-ahead]` reports cached sectors
+for large covered requests and aggregate hits and fallbacks every 128
+requests. The sequential ranges should show cache hits and fewer or
+shorter ISO-heavy stalls. Similar or longer CDVD stalls despite hits
+would refute a practical improvement for that route.

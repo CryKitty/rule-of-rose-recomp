@@ -54,6 +54,7 @@ static void usage(const char *prog) {
         "          [--film-grain 0-100]   (the game's film grain; 100 = original, 0 = off)\n"
         "          [--texture-filter auto|original|smooth]   (GPU renderer: smooth filters distant textures; auto = smooth from --internal 2 on a discrete graphics card)\n"
         "          [--pad auto|off|xinput|playstation] [--pad-deadzone 0-90]   (gamepad; stick dead zone in percent, default 24)\n"
+        "          [--cdvd-read-ahead on|off]   (default on)\n"
         "          [--no-window] [--no-sync] [--frames N] [--shots N] [--post-shots] [--script s] [--elf path] [--interp (alone: CPU interpreter)] [-v]\n", prog);
 }
 
@@ -77,6 +78,11 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "-v")) g_verbose++;
         else if (!strcmp(argv[i], "--elf") && i + 1 < argc) elf = argv[++i];
         else if (!strcmp(argv[i], "--iso") && i + 1 < argc) iso = argv[++i];
+        else if (!strcmp(argv[i], "--cdvd-read-ahead") && i + 1 < argc) {
+            const char *mode = argv[++i];
+            if (strcmp(mode, "on") && strcmp(mode, "off")) { usage(argv[0]); return 2; }
+            iso_read_ahead(!strcmp(mode, "on"));
+        }
         else if (!strcmp(argv[i], "--no-window")) window = 0;
         else if (!strcmp(argv[i], "--script") && i + 1 < argc) video_script(argv[++i]);
         else if (!strcmp(argv[i], "--no-sync")) nosync = 1;

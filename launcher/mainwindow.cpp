@@ -549,19 +549,24 @@ QWidget *MainWindow::buildOptions()
     QWidget *g = m_optPages[3];
     m_sound = new Toggle;
     m_memcard = new Toggle;
+    m_cdvdAhead = new Toggle;
     m_pad = new Segmented({"Auto", "Xbox", "PlayStation", "Off"});
     row(g, 0, "Sound", m_sound);
     row(g, 1, "Memory card inserted", m_memcard);
     row(g, 2, "Gamepad", m_pad);
     m_deadzone = sliderRow(g, 3, "Stick dead zone", "game/pad_deadzone", 0, 90, 24, Percent,
                            &m_deadzoneLabel);
-    helper(g, 4 * rowH + 8, "Auto: an Xbox-style pad if there is one, else a PlayStation pad. The keyboard always works.");
-    helper(g, 4 * rowH + 34, "Without a card the game cannot save or load. Saves are kept in");
+    row(g, 4, "Disc read-ahead", m_cdvdAhead);
+    helper(g, 5 * rowH + 8, "Auto: an Xbox-style pad if there is one, else a PlayStation pad. The keyboard always works.");
+    helper(g, 5 * rowH + 34, "Without a card the game cannot save or load. Saves are kept in");
     m_savePath = makeLabel(g, serif(15, Italic, 0.2), chalkDim);
-    m_savePath->setGeometry(0, 4 * rowH + 56, w, 22);
+    m_savePath->setGeometry(0, 5 * rowH + 56, w, 22);
     setElided(m_savePath, QDir::toNativeSeparators(saveDir()), Qt::ElideMiddle);
     m_sound->setChecked(s.value("game/sound", true).toBool());
     m_memcard->setChecked(s.value("game/memcard", true).toBool());
+    m_cdvdAhead->setChecked(s.value("game/cdvd_read_ahead", true).toBool());
+    connect(m_cdvdAhead, &QAbstractButton::toggled, this,
+            [](bool on) { QSettings().setValue("game/cdvd_read_ahead", on); });
     connect(m_sound, &QAbstractButton::toggled, this,
             [](bool on) { QSettings().setValue("game/sound", on); });
     connect(m_memcard, &QAbstractButton::toggled, this,
@@ -788,6 +793,8 @@ QStringList MainWindow::gameArguments() const
     // Only a choice the player made is passed; otherwise the game decides.
     if (gpu && QSettings().contains("video/texture_filter"))
         args << "--texture-filter" << (m_texSmooth->isChecked() ? "smooth" : "original");
+    if (!m_cdvdAhead->isChecked())
+        args << "--cdvd-read-ahead" << "off";
     if (m_pad->current() > 0)                // Auto is the game's default
         args << "--pad" << kPadKinds[m_pad->current()];
     if (m_pad->current() != 3)
