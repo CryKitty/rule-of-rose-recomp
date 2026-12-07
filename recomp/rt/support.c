@@ -115,7 +115,8 @@ int rt_cpcond0(Ctx *c) { (void)c; return 1; }         /* no DMA transfer pending
 
 /* ---- call trace (for interpreter-vs-recompiled comparison) -------------- */
 static u64 tr_count, tr_hash = 1469598103934665603ull, tr_every, tr_from = ~0ull, tr_to;
-static int tr_on;
+static int tr_on, tr_vblank_window;
+static u64 tr_first_vblank, tr_last_vblank;
 /* Bounded history shared by guest contexts. I/O markers select calls from
  * their issuing context to avoid confusing another thread's calls with callers. */
 enum { TRACE_HISTORY = 4096, TRACE_IO_CALLS = 64, TRACE_WATCH_MAX = 8 };
@@ -179,9 +180,25 @@ void trace_init(void) {
         }
 #endif
     }
+    const char *first = getenv("ROR_TRACE_VBLANK_FROM");
+    const char *last = getenv("ROR_TRACE_VBLANK_TO");
+    if (first || last) {
+#ifndef ROR_TRACE
+        rt_fatal(NULL, "vblank traces require a --trace-calls build");
+#else
+        char *first_end, *last_end;
+        if (!first || !*first || !last || !*last)
+            rt_fatal(NULL, "set both ROR_TRACE_VBLANK_FROM and ROR_TRACE_VBLANK_TO");
+        tr_first_vblank = strtoull(first, &first_end, 10);
+        tr_last_vblank = strtoull(last, &last_end, 10);
+        if (*first_end || *last_end || *first == '-' || *last == '-' || tr_last_vblank < tr_first_vblank)
+            rt_fatal(NULL, "vblank traces require an ascending range of non-negative decimal vblanks");
+        tr_vblank_window = 1;
+#endif
+    }
     e = getenv("ROR_TRACE");
-    if (!e) return;
-    tr_on = 1; tr_every = strtoull(e, 0, 0); if (!tr_every) tr_every = 1000000;
+    if (!e && !tr_vblank_window) return;
+    tr_on = 1; tr_every = e ? strtoull(e, 0, 0) : 0; if (!tr_every) tr_every = 1000000;
     if ((e = getenv("ROR_TRACE_FROM"))) tr_from = strtoull(e, 0, 0);
     if ((e = getenv("ROR_TRACE_TO"))) tr_to = strtoull(e, 0, 0);
 }
@@ -195,7 +212,10 @@ void rt_trace_call(Ctx *c, u32 from, u32 target) {
     h = (h ^ from) * 1099511628211ull; h = (h ^ target) * 1099511628211ull;
     for (int i = 1; i < 32; i++) h = (h ^ c->r[i].u64[0]) * 1099511628211ull;
     tr_hash = h; tr_count++;
-    if (tr_count >= tr_from && tr_count <= tr_to)
+    u64 vblank = tr_vblank_window ? g_now / TICKS_PER_FRAME : 0;
+    int show = tr_vblank_window ? vblank >= tr_first_vblank && vblank <= tr_last_vblank
+                                : tr_count >= tr_from && tr_count <= tr_to;
+    if (show)
         fprintf(stderr, "[trace %llu] %08x -> %08x v0=%llx a0=%llx a1=%llx a2=%llx sp=%llx h=%016llx\n",
                 (unsigned long long)tr_count, from, target, (unsigned long long)c->r[2].u64[0],
                 (unsigned long long)c->r[4].u64[0], (unsigned long long)c->r[5].u64[0],

@@ -5,18 +5,29 @@ import re
 import sys
 
 
+EVENTS = {
+    'MCSERV write': '[mc] write ',
+    'MCSERV getdir': '[mc] getdir ',
+    'MCSERV read': '[mc] read ',
+    'FILEIO open': '[fileio] open ',
+    'CDVD search': '[cdvd] search ',
+}
+
+
 def windows(lines):
-    marker = None
+    marker = prefix = None
     calls = []
     for line in lines:
         line = line.rstrip()
         if line.startswith('[autosave-trace] ') and ' calls=' in line:
+            event = line.removeprefix('[autosave-trace] ').partition(' now=')[0]
+            prefix = EVENTS.get(event)
             marker, calls = line, []
         elif marker and line.startswith('[autosave-call '):
             calls.append(line)
-        elif marker and line.startswith(('[mc] write ', '[fileio] open ')):
+        elif prefix and line.startswith(prefix):
             yield marker, line, calls
-            marker = None
+            marker = prefix = None
 
 
 def main():

@@ -215,5 +215,13 @@ void mc_call(RpcCall *rc) {
         rt_log("[mc] fn=0x%x send=%u first words: %08x %08x %08x %08x\n", rc->fno, rc->send_size, rd32(a), rd32(a + 4), rd32(a + 8), rd32(a + 12));
         rt_fatal(rc->ctx, "memory card function 0x%x not implemented", rc->fno);
     }
+    if (g_trace_io && rc->fno == 0x0D) {
+        rt_trace_io(rc->ctx, "MCSERV getdir");
+        rt_log("[mc] getdir mode=%u path=%s entries=%d\n", rd32(a + 8), (const char *)a + 20, res);
+    }
+    if (g_trace_io && rc->fno == 0x05) {
+        rt_trace_io(rc->ctx, "MCSERV read");
+        rt_log("[mc] read fd=%u requested=%u read=%d\n", rd32(a), rd32(a + 12), res);
+    }
     wr32(rc->recv, (u32)res);
 }
