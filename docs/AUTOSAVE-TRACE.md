@@ -9,11 +9,15 @@ local.
 
 Build the release kit with `release/make-kit.sh` using the dependencies in
 `release/fetch.sh`. From the repository root, with `USA_ISO`, `RELEASE_DIR`
-and `USA_MC0` pointing to your disc, kit output and existing card on Linux:
+and `USA_MC0` pointing to your disc, kit output and existing card on Linux.
+Set `USA_MC0` to the `mc0` directory itself, where the USA game keeps
+`BASLUS-21448` as a direct child.
 
 ```sh
 trace_dir=$(mktemp -d)
-cp -a "$USA_MC0" "$trace_dir/mc0"
+test -d "$USA_MC0/BASLUS-21448" || { echo 'Choose the mc0 directory itself.' >&2; exit 1; }
+mkdir "$trace_dir/mc0"
+cp -a -- "$USA_MC0/." "$trace_dir/mc0/"
 "$RELEASE_DIR/ror-build" --iso "$USA_ISO" --out "$trace_dir/game" --trace-calls
 ROR_MC_DIR="$trace_dir/mc0" ROR_TRACE_IO=1 \
     "$trace_dir/game/ror-game" --iso "$USA_ISO" 2>"$trace_dir/usa.log"

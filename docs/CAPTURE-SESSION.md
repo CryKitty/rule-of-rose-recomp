@@ -11,11 +11,15 @@
   read -erp 'SLUS-21448 ISO: ' USA_ISO
   read -erp 'Existing USA memory card directory (saves/SLUS-21448/mc0): ' USA_MC0
   CAP=$(mktemp -d "$HOME/ror-capture.XXXXXX")
-  mkdir "$CAP/logs"
-  cp -a -- "$USA_MC0" "$CAP/mc0"
+  # The source card must contain the game's USA save directory directly.
+  test -d "$USA_MC0/BASLUS-21448" || { echo 'Choose the mc0 directory itself.' >&2; exit 1; }
+  mkdir "$CAP/logs" "$CAP/mc0"
+  cp -a -- "$USA_MC0/." "$CAP/mc0/"
+  test -d "$CAP/mc0/BASLUS-21448" || exit 1
   printf 'Capture directory: %s\n' "$CAP"
   ```
 
+- [ ] Set `ROR_MC_DIR` to the copied `mc0` directory itself. The game looks for `BASLUS-21448` directly inside that directory.
 - [ ] Attach the launch shell to the Deck's existing X11 or XWayland display. Use the local display values from Desktop Mode. If the user service manager has no `DISPLAY`, read `DISPLAY` and, if set, `XAUTHORITY` from a Konsole in that desktop session and export those values in SSH. Confirm that the game window opens on the Deck.
 
   ```bash
