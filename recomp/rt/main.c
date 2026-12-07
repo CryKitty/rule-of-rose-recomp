@@ -2,6 +2,7 @@
 #include <xmmintrin.h>
 #include "rt.h"
 #include "iop.h"
+#include "gs.h"
 #include "plat.h"
 
 void install_signal_handlers(void);
@@ -54,7 +55,7 @@ static void usage(const char *prog) {
         "          [--film-grain 0-100]   (the game's film grain; 100 = original, 0 = off)\n"
         "          [--texture-filter auto|original|smooth]   (GPU renderer: smooth filters distant textures; auto = smooth from --internal 2 on a discrete graphics card)\n"
         "          [--pad auto|off|xinput|playstation] [--pad-deadzone 0-90]   (gamepad; stick dead zone in percent, default 24)\n"
-        "          [--cdvd-read-ahead on|off]   (default on)\n"
+        "          [--cdvd-read-ahead on|off] [--batch-gs-readback on|off]   (default on)\n"
         "          [--no-window] [--no-sync] [--frames N] [--shots N] [--post-shots] [--script s] [--elf path] [--interp (alone: CPU interpreter)] [-v]\n", prog);
 }
 
@@ -82,6 +83,11 @@ int main(int argc, char **argv) {
             const char *mode = argv[++i];
             if (strcmp(mode, "on") && strcmp(mode, "off")) { usage(argv[0]); return 2; }
             iso_read_ahead(!strcmp(mode, "on"));
+        }
+        else if (!strcmp(argv[i], "--batch-gs-readback") && i + 1 < argc) {
+            const char *mode = argv[++i];
+            if (strcmp(mode, "on") && strcmp(mode, "off")) { usage(argv[0]); return 2; }
+            gs_batch_readback(!strcmp(mode, "on"));
         }
         else if (!strcmp(argv[i], "--no-window")) window = 0;
         else if (!strcmp(argv[i], "--script") && i + 1 < argc) video_script(argv[++i]);

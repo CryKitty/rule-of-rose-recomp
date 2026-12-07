@@ -1756,6 +1756,12 @@ static void queue_native_read(int rt, int x, int y, int w, int h, size_t at) {  
     VkBufferImageCopy bc = { at, 0, 0, { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, { sx, sy, 0 }, { (uint32_t)w, (uint32_t)h, 1 } };
     vkCmdCopyImageToBuffer(cb, src->img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rbuf, 1, &bc);
 }
+const uint32_t *hw_rt_queue_download(int rt, int w, int h, size_t offset) {
+    size_t bytes = (size_t)w * (size_t)h * 4;
+    if (offset > rcap - roff || bytes > rcap - roff - offset) return NULL;
+    queue_native_read(rt, 0, 0, w, h, roff + offset);
+    return (const uint32_t *)(rmap + roff + offset);
+}
 void hw_rt_download(int rt, int x, int y, int w, int h, uint32_t *rgba) {
     queue_native_read(rt, x, y, w, h, roff);
     hw_flush();

@@ -28,6 +28,7 @@ void gs_renderer(int gpu, int internal);
  * the display keeps the newest complete picture. See "frame skipping" in gs.c. */
 void gs_frameskip(int want);
 void gs_frameskip_stats(u64 *skipped, u64 *frames);   /* frames left out / frames the game finished, so far */
+void gs_batch_readback(int enabled);
 void gs_film_grain(int pct);                          /* --film-grain 0..100 (100 = the game's own strength; both renderers) */
 int  gs_hw_active(void);                              /* 1 when the GPU renderer is drawing */
 /* --filter fsr3, before gs_init: ask for FSR 3.1 temporal upscaling on the GPU

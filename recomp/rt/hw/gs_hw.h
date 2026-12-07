@@ -3,6 +3,7 @@
 #ifndef ROR_GS_HW_H
 #define ROR_GS_HW_H
 #include <stdint.h>
+#include <stddef.h>
 
 typedef struct HwVertex_ { float x, y, z, fog; float s, t, q; float r, g, b, a; float sx0, sy0, dudx, dvdy; } HwVertex;   /* native pixels; colour 0..255 */
 
@@ -40,6 +41,8 @@ int  hw_rt_create(int w, int h);                      /* native size; contents u
 int  hw_ds_create(int w, int h);                      /* depth, cleared to 0 */
 void hw_ds_clear(int ds);
 void hw_rt_upload(int rt, int x, int y, int w, int h, const uint32_t *rgba);     /* native rect -> N x N blocks */
+/* Unique byte ranges within the shared download buffer. Read after hw_flush(). */
+const uint32_t *hw_rt_queue_download(int rt, int w, int h, size_t offset);
 void hw_rt_download(int rt, int x, int y, int w, int h, uint32_t *rgba);        /* native rect; waits for the GPU */
 int  hw_rt_copy_async(int rt, int x, int y, int w, int h);                       /* queued native read; returns a ticket */
 void hw_ticket_read(int ticket, uint32_t *rgba);      /* waits for the GPU if the read has not been done yet */
