@@ -15,6 +15,7 @@ static u32 root_lba, root_size;
  * thread, which falls back to the original read on a cache miss. */
 #define SECTOR_BYTES 2048u
 #define AHEAD_SECTORS 4096u
+#define DEMAND_SECTORS 2048u
 static int want_ahead = 1;
 static FILE *ahead_file;
 static pthread_t ahead_thread;
@@ -26,7 +27,9 @@ static struct {
 } ahead_window[2];
 static u64 ahead_next, ahead_inflight;
 static int ahead_pending, ahead_busy, ahead_stop, ahead_slot;
-static u64 ahead_hits, ahead_misses, ahead_saved;
+static u64 ahead_hits, ahead_misses, ahead_saved, demand_saved, seek_hints;
+static u8 *demand_data;              /* game-thread only, most recent fallback tail */
+static u64 demand_first, demand_count;
 
 void iso_read_ahead(int enabled) { want_ahead = enabled; }
 
@@ -69,6 +72,9 @@ static void ahead_close(void) {
     pthread_join(ahead_thread, NULL);
     fclose(ahead_file);
     ahead_file = NULL;
+    free(demand_data);
+    demand_data = NULL;
+    demand_count = 0;
     for (int i = 0; i < 2; i++) {
         free(ahead_window[i].data);
         ahead_window[i].data = NULL;
@@ -84,7 +90,7 @@ static void ahead_open(const char *path) {
     for (int i = 0; i < 2; i++)
         ahead_window[i].data = malloc((size_t)AHEAD_SECTORS * SECTOR_BYTES);
     ahead_stop = ahead_pending = ahead_busy = ahead_slot = 0;
-    ahead_hits = ahead_misses = ahead_saved = 0;
+    ahead_hits = ahead_misses = ahead_saved = demand_saved = seek_hints = 0;
     if (!ahead_window[0].data || !ahead_window[1].data ||
         pthread_create(&ahead_thread, NULL, ahead_run, NULL) != 0) {
         fclose(ahead_file);
@@ -93,7 +99,29 @@ static void ahead_open(const char *path) {
         free(ahead_window[1].data);
         return;
     }
+    demand_data = malloc((size_t)DEMAND_SECTORS * SECTOR_BYTES);
     if (!cleanup_registered && atexit(ahead_close) == 0) cleanup_registered = 1;
+}
+
+/* Called with the worker lock held. A seek replaces an older queued hint
+ * when the requested start is outside both ready and in-flight windows. */
+static void ahead_schedule(u64 next) {
+    if (ahead_busy && ahead_inflight <= next && next < ahead_inflight + AHEAD_SECTORS) return;
+    ahead_next = next;
+    ahead_pending = 1;
+    pthread_cond_signal(&ahead_work);
+}
+
+void iso_read_ahead_seek(u32 lsn) {
+    if (!ahead_file) return;
+    pthread_mutex_lock(&ahead_lock);
+    int ready = 0;
+    for (int i = 0; i < 2; i++)
+        if (lsn >= ahead_window[i].first && lsn < ahead_window[i].first + ahead_window[i].count)
+            ready = 1;
+    if (!ready) ahead_schedule(lsn);
+    seek_hints++;
+    pthread_mutex_unlock(&ahead_lock);
 }
 
 /* Copy any cached prefix and ask for a window beyond this request. Keep
@@ -104,8 +132,18 @@ static u32 ahead_read(u32 lsn, u32 count, u8 *dst) {
     u64 next = end;
     u32 cached = 0;
     pthread_mutex_lock(&ahead_lock);
-    for (int i = 0; i < 2 && cached < count; i++) {
+    for (int i = 0; i < 3 && cached < count; i++) {
         u64 at = (u64)lsn + cached;
+        if (at >= demand_first && at < demand_first + demand_count) {
+            u64 limit = demand_first + demand_count;
+            u64 n = (limit < end ? limit : end) - at;
+            memcpy(dst + (size_t)cached * SECTOR_BYTES,
+                   demand_data + (size_t)(at - demand_first) * SECTOR_BYTES,
+                   (size_t)n * SECTOR_BYTES);
+            cached += (u32)n;
+            demand_saved += n;
+            continue;
+        }
         for (int slot = 0; slot < 2; slot++) {
             u64 first = ahead_window[slot].first;
             u64 limit = first + ahead_window[slot].count;
@@ -125,21 +163,16 @@ static u32 ahead_read(u32 lsn, u32 count, u8 *dst) {
             if (next >= first && next < limit) next = limit;
         }
     }
-    int covered = next - end >= AHEAD_SECTORS / 2;
-    int loading = ahead_busy && ahead_inflight <= next && next < ahead_inflight + AHEAD_SECTORS;
-    if (!covered && !loading) {
-        ahead_next = next;
-        ahead_pending = 1;
-        pthread_cond_signal(&ahead_work);
-    }
+    if (next - end < AHEAD_SECTORS / 2) ahead_schedule(next);
     pthread_mutex_unlock(&ahead_lock);
     ahead_hits += cached == count;
     ahead_misses += cached != count;
     ahead_saved += cached;
     if (stall_trace && ((ahead_hits + ahead_misses) % 128 == 0 || (count >= 256 && cached))) {
-        rt_log("[cdvd-ahead] tick=%llu lsn=%u sectors=%u cached=%u | hits=%llu fallback=%llu cached-sectors=%llu\n",
+        rt_log("[cdvd-ahead] tick=%llu lsn=%u sectors=%u cached=%u | hits=%llu fallback=%llu cached-sectors=%llu demand-sectors=%llu seek-hints=%llu\n",
                (unsigned long long)g_now, lsn, count, cached, (unsigned long long)ahead_hits,
-               (unsigned long long)ahead_misses, (unsigned long long)ahead_saved);
+               (unsigned long long)ahead_misses, (unsigned long long)ahead_saved,
+               (unsigned long long)demand_saved, (unsigned long long)seek_hints);
     }
     return cached;
 }
@@ -192,6 +225,13 @@ int iso_read(u32 lsn, u32 count, void *dst, IsoReadSource source) {
         }
     }
     if (seek != 0) return 0;
+    if (source == ISO_READ_CDVD && demand_data && got) {
+        size_t keep = got < DEMAND_SECTORS ? got : DEMAND_SECTORS;
+        size_t offset = got - keep;
+        memcpy(demand_data, (const u8 *)dst + offset * SECTOR_BYTES, keep * SECTOR_BYTES);
+        demand_first = (u64)lsn + offset;
+        demand_count = keep;
+    }
     if (got < count) memset((u8 *)dst + got * 2048, 0, (count - got) * 2048);   /* past end: zeros */
     return 1;
 }
