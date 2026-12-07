@@ -3,6 +3,9 @@
 #define _GNU_SOURCE
 #define _FILE_OFFSET_BITS 64
 #include <signal.h>
+#include <stdatomic.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <ucontext.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -36,15 +39,18 @@ const char *plat_getenv(const char *name) { return getenv(name); }
 void plat_setenv(const char *name, const char *value) { setenv(name, value, 1); }
 void plat_exit_now(int code) { _exit(code); }
 
+static void prof_write_signal(void);
 static void (*fault_cb)(const char *, void *, int);
 static void (*int_cb)(const char *);
 static void on_segv(int sig, siginfo_t *si, void *uc) {
     (void)uc;
+    prof_write_signal();
     char what[32]; snprintf(what, sizeof what, "signal %d", sig);
     fault_cb(what, si->si_addr, 1);
     _exit(71);
 }
 static void on_int(int sig) {
+    prof_write_signal();
     char what[32]; snprintf(what, sizeof what, "signal %d", sig);
     int_cb(what);
     _exit(72);
@@ -54,31 +60,58 @@ static void on_int(int sig) {
  * saved address is the runtime address of rt_lookup for PIE relocation. */
 #define PROF_MAX (1u << 21)
 static u64 *prof_buf;
-static volatile sig_atomic_t prof_n, prof_active;
+static atomic_int prof_n, prof_active;
+static atomic_flag prof_written = ATOMIC_FLAG_INIT;
+_Static_assert(ATOMIC_INT_LOCK_FREE == 2, "the CPU sampler requires lock-free counters");
 static const char *prof_path;
 static u64 prof_from, prof_to;
 static timer_t prof_timer;
-static int prof_timer_ready, prof_written;
+static int prof_timer_ready;
 static void on_prof(int sig, siginfo_t *si, void *ucv) {
     (void)sig; (void)si;
-    sig_atomic_t n = prof_n;
+    int n = atomic_load_explicit(&prof_n, memory_order_relaxed);
     if (prof_active && n < (sig_atomic_t)PROF_MAX) {
         prof_buf[n] = (u64)((ucontext_t *)ucv)->uc_mcontext.gregs[REG_RIP];
-        prof_n = n + 1;
+        atomic_store_explicit(&prof_n, n + 1, memory_order_release);
     }
 }
-static void prof_write(void) {
-    if (!prof_timer_ready || prof_written) return;
+/* This can run before either fatal callback. Avoid stdio, allocator and
+ * timer-library locks that the interrupted thread may already hold. */
+static int prof_dump(size_t *samples) {
+    if (!prof_timer_ready || atomic_flag_test_and_set_explicit(&prof_written, memory_order_relaxed))
+        return 0;
     prof_active = 0;
+    size_t n = (size_t)atomic_load_explicit(&prof_n, memory_order_acquire);
+    *samples = n - 1;
+    int fd = open(prof_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0) return -1;
+    const char *p = (const char *)prof_buf;
+    size_t left = n * sizeof *prof_buf;
+    while (left) {
+        ssize_t nwrite = write(fd, p, left);
+        if (nwrite < 0 && errno == EINTR) continue;
+        if (nwrite <= 0) break;
+        p += nwrite;
+        left -= (size_t)nwrite;
+    }
+    int closed = close(fd);
+    return left || closed != 0 ? -1 : 1;
+}
+static void prof_write_signal(void) {
+    size_t samples;
+    int result = prof_dump(&samples);
+    static const char ok[] = "[profile] game-thread CPU samples flushed on signal\n";
+    static const char error[] = "[profile] failed to flush CPU samples on signal\n";
+    if (result > 0) (void)write(STDERR_FILENO, ok, sizeof ok - 1);
+    if (result < 0) (void)write(STDERR_FILENO, error, sizeof error - 1);
+}
+static void prof_write(void) {
+    size_t samples;
+    int result = prof_dump(&samples);
+    if (!result) return;
     timer_delete(prof_timer);
-    prof_written = 1;
-    FILE *f = plat_fopen(prof_path, "wb");
-    if (!f) { rt_log("[profile] cannot write CPU samples to %s\n", prof_path); return; }
-    size_t n = (size_t)prof_n;
-    size_t written = fwrite(prof_buf, sizeof *prof_buf, n, f);
-    int closed = fclose(f);
-    if (written != n || closed != 0) rt_log("[profile] failed to write all CPU samples\n");
-    else rt_log("[profile] game-thread CPU samples=%zu from=%llu to=%llu\n", n - 1,
+    if (result < 0) rt_log("[profile] failed to write CPU samples to %s\n", prof_path);
+    else rt_log("[profile] game-thread CPU samples=%zu from=%llu to=%llu\n", samples,
                 (unsigned long long)prof_from, (unsigned long long)prof_to);
 }
 static void prof_start(void) {
@@ -90,7 +123,7 @@ static void prof_start(void) {
     }
 }
 void prof_frame(u64 vblank) {
-    if (!prof_timer_ready || prof_written) return;
+    if (!prof_timer_ready) return;
     if (prof_to && vblank == prof_to) prof_write();
     else if (vblank == prof_from) prof_start();
 }
