@@ -107,6 +107,7 @@ void mc_call(RpcCall *rc) {
         FILE *f = mode ? plat_fopen(hp, mode) : 0;
         if (!f) { res = MC_NOENT; break; }
         mfd[fd].f = f; res = fd;
+        if (g_trace_io) rt_trace_io(rc->ctx, "MCSERV open");
         rt_log("[mc] open %s flags=0x%x -> %d\n", name, flags, fd);
         break;
     }
@@ -197,6 +198,7 @@ void mc_call(RpcCall *rc) {
         char dest[sizeof hp + sizeof new_name];
         snprintf(dest, sizeof dest, "%.*s%s", (int)(leaf - hp + 1), hp, new_name);
         res = plat_rename(hp, dest) == 0 ? MC_OK : MC_DENIED;
+        if (g_trace_io) rt_trace_io(rc->ctx, "MCSERV rename");
         rt_log("[mc] rename %s -> %s: %d\n", name, new_name, res);
         break;
     }
@@ -214,6 +216,14 @@ void mc_call(RpcCall *rc) {
     default:
         rt_log("[mc] fn=0x%x send=%u first words: %08x %08x %08x %08x\n", rc->fno, rc->send_size, rd32(a), rd32(a + 4), rd32(a + 8), rd32(a + 12));
         rt_fatal(rc->ctx, "memory card function 0x%x not implemented", rc->fno);
+    }
+    if (g_trace_io && rc->fno == 0x0D) {
+        rt_trace_io(rc->ctx, "MCSERV getdir");
+        rt_log("[mc] getdir mode=%u path=%s entries=%d\n", rd32(a + 8), (const char *)a + 20, res);
+    }
+    if (g_trace_io && rc->fno == 0x05) {
+        rt_trace_io(rc->ctx, "MCSERV read");
+        rt_log("[mc] read fd=%u requested=%u read=%d\n", rd32(a), rd32(a + 12), res);
     }
     wr32(rc->recv, (u32)res);
 }

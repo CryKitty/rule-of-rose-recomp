@@ -71,3 +71,20 @@ rules in table order for mutually exclusive counts.
   worker or delaying it until completion would change visibility and
   needs separate validation. This change preserves read and reply timing
   semantics while identifying the requests to target.
+
+## December 7 trace-build follow-up
+
+The next SLUS-21448 session reproduced the early cluster. The
+4,200–4,400 vblank range records 697 targets and 697 waits. At vblank
+4,249, the 84.2 ms interval records 57.11 ms game-thread CPU, 12.7 ms
+fence wait, and zero ISO read time. Batch finish accounts for 37 of the
+40 submits in that interval. Across the session there are 67,842 targets
+and 67,842 waits. The I/O call rings contain boot and save calls and
+offer no observation of the GS page dependencies in this cluster.
+A GS replay of the heavy interval remains the way to identify the
+consumer and the page ranges that could safely share a wait.
+
+Vblank 2,236 again shows 107.73 ms of game-thread CPU with zero ISO
+time and zero recorded fence wait. Steam quit via SIGINT before the
+unbounded profiler wrote its samples, so this capture contains no
+function-level attribution.

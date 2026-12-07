@@ -86,3 +86,43 @@ only after confirming the game's format and listing behavior. If the save
 routine requires the save-point UI state, validate the save-point
 interaction instead of invoking it cold. Until the captures establish these
 contracts, keep the trace hooks observational.
+
+## December 7 USA trace findings
+
+The captured kit `4ae10899` has 12 I/O windows plus the disc header.
+The 11 FILEIO windows cover boot configuration, IOP modules, SYSTEM.INI
+and LOADING.BIN. The later card open near vblank 2630 lies outside those
+windows. The kit predates the card-read and directory markers staged in
+PR #8.
+
+The single write window (calls 285968440–285968503) captures the
+12 KiB write associated with the successful
+`dt0000010100 → dt0010010110 → dt0000010110` rename cycle.
+
+| Call | Observed boundary |
+| --- | --- |
+| `00189fcc → 0024daf8` | `a0=0`, `a1=01387d80`, `a2=3000`, consistent with fd, buffer, length |
+| `0024dc20 → 00261370` | `a1=6`, matching MCSERV write |
+| `0026149c → 00260770` | `a0=8000000a`, matching the SIF RPC CALL command |
+| `00132cc0 → 0012d18c → 001a5cc4` | Earlier game-side chain with pointer-valued arguments. Its roles and entry preconditions are unverified. |
+
+`0024daf8` is an actionable search anchor for the low-level write only.
+The descriptor was opened and the temporary filename selected before
+this window. The missing contract is the caller that produces the save
+buffer and chooses the slot before the first rename, including what it
+reads from the save UI and what marks completion. Capture from confirmation
+through the final rename on two distinct target slots, then disassemble
+the common callers against the local USA ELF. To arm the coordinator also
+identify an area transition and gameplay-control hook. No SEQ_ENG open
+was captured here.
+
+For default Load, the missing decision is the consumer of the game's
+validated-save result that initializes the title menu cursor. Compare
+the menu initialization on a loadable card and an empty or invalid card,
+without entering Load Game until the initial selection is recorded.
+The directory/read RPCs provide call anchors but do not themselves
+validate the save or establish when the cursor initializes.
+
+With `ROR_TRACE_IO=1`, this kit also records MCSERV open, rename, getdir
+and read windows. Use `autosave_trace.py LOG --event '^\[mc\] '` to retain
+them all. The default filter still selects writes and SEQ_ENG opens.
