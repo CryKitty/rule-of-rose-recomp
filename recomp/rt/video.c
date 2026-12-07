@@ -344,6 +344,7 @@ static void stall_report(u64 now, u64 cpu, u64 thread) {
 void video_present(void) {
     u32 *px = 0; int w = 0, h = 0;
     frame_no++;
+    prof_frame(frame_no);
     if (stall_trace < 0) {
         const char *e = getenv("ROR_STALLTRACE");
         stall_trace = e ? atoi(e) : 0;
@@ -395,9 +396,6 @@ void video_present(void) {
         post_ms = show_ms = 0; post_n = 0;
         last = now; lastc = nowc; last_prims = g_gs_prims;
     }
-    { static u64 from = ~0ull; void prof_reset(void);
-      if (from == ~0ull) { const char *e = getenv("ROR_PROF_FROM"); from = e ? strtoull(e, 0, 0) : 0; }
-      if (from && frame_no == from) prof_reset(); }
     for (int i = 0; i < script_n; i++)
         if (script[i].frame == frame_no) {
             pad_buttons = script[i].buttons;

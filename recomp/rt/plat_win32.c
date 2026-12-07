@@ -144,7 +144,7 @@ void plat_install_handlers(void (*on_fault)(const char *, void *, int), void (*o
     SetConsoleCtrlHandler(on_ctrl, TRUE);
     if (getenv("ROR_PROF")) fprintf(stderr, "[prof] ROR_PROF is not supported in the Windows build; ignored\n");
 }
-void prof_reset(void) { }
+void prof_frame(u64 vblank) { (void)vblank; }
 
 /* ---- guest address space ------------------------------------------------ */
 #define GRAN 0x10000ull                       /* allocation granularity */

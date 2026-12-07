@@ -77,7 +77,10 @@ static void cdvd_ncmd_call(RpcCall *rc) {
         rc->delay = (u64)n * CD_TICKS_PER_SECTOR;
         break;
     }
-    case 0x05: case 0x06: case 0x07: case 0x08:   /* seek / standby / stop / pause */
+    case 0x05:                                  /* sceCdSeek(lsn) */
+        if (rc->send_size >= 4) iso_read_ahead_seek(rd32(rc->send));
+        break;
+    case 0x06: case 0x07: case 0x08:             /* standby / stop / pause */
         break;
     case 0x0E: wr32(rc->recv, 2); break;          /* sceCdDiskReady */
     default:
