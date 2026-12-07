@@ -86,3 +86,26 @@ only after confirming the game's format and listing behavior. If the save
 routine requires the save-point UI state, validate the save-point
 interaction instead of invoking it cold. Until the captures establish these
 contracts, keep the trace hooks observational.
+
+## Coordinator and write interlocks
+
+The launcher has an opt-in **Autosave when supported** setting
+(`game/autosave`, `--autosave on|off`). Current discs log that no verified
+adapter is available. The generated hook sites are opt-in per disc.
+The coordinator consumes one transition ID on its designated gameplay
+context, drops a cancelled or superseded transition, and refuses to
+save without an available dedicated slot and successful backup. It
+checks slot ownership again after backup and rejects recursive entry.
+The adapter still has to recognize and protect that slot using the
+game's actual on-card format and write path.
+
+The four normal Deck logs show successful manual renames, including
+a temporary-file cycle. They contain no EE call or argument trace for
+those operations. The remaining measurement is a USA guest trace
+establishing the save entry ABI and slot argument from a confirmed
+Bucket Knight save, with the area-entry and return-to-control markers
+from the same session. In a live verification after installing that
+adapter, cross one area boundary, wait for control, then move around
+without crossing another boundary. Require one autosave completion,
+a backup made before the write, and byte-identical manual saves. Cancel
+a transition or remove the card and check that it produces no write.
