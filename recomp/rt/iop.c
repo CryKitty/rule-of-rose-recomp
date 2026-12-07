@@ -69,7 +69,7 @@ static void cdvd_ncmd_call(RpcCall *rc) {
         u32 intr = rd32(rc->send + 16), readpos = rd32(rc->send + 20);
         if (g_verbose) rt_log("[cdvd] vblank %llu: read lsn=%u sectors=%u -> 0x%08x\n", (unsigned long long)(g_now / TICKS_PER_FRAME), lsn, n, buf);
         if ((buf & 0x1FFFFFFFu) + (u64)n * 2048 > RAM_SIZE) rt_fatal(rc->ctx, "sceCdRead buffer 0x%x+%u sectors outside RAM", buf, n);
-        iso_read(lsn, n, gptr(buf));
+        iso_read(lsn, n, gptr(buf), ISO_READ_CDVD);
         /* The data is delivered whole, so the EE-side fix-up record for the
          * unaligned head/tail carries no bytes. */
         if (intr) { p32(intr, 0); p32(intr + 4, 0); }
@@ -157,7 +157,7 @@ static void fileio_call(RpcCall *rc) {
         if ((ptr & 0x1FFFFFFFu) + (u64)n > RAM_SIZE) rt_fatal(rc->ctx, "sceRead buffer 0x%x+0x%x outside RAM", ptr, n);
         u32 first = fds[fd].pos / 2048, last = (fds[fd].pos + n + 2047) / 2048;
         u8 *tmp = malloc((size_t)(last - first) * 2048 + 1);
-        iso_read(fds[fd].lsn + first, last - first, tmp);
+        iso_read(fds[fd].lsn + first, last - first, tmp, ISO_READ_FILEIO);
         memcpy(gptr(ptr), tmp + fds[fd].pos % 2048, n);
         free(tmp);
         fds[fd].pos += n;
