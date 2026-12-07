@@ -108,3 +108,11 @@ fall while target counts remain similar. Check the `[stall]` submit count,
 GPU wait and gap, and `[stall-detail]` outside-video wall time. If waits
 remain near one per target in the heavy cluster, the requests are arriving
 at separate CPU consumption points and this batching cannot combine them.
+
+With batching On, aligned 32-bit readbacks are packed into GS memory one
+page at a time. To isolate the CPU cost in a repeat capture, keep batching
+On for both runs and set `ROR_GS_READBACK_SCALAR=1` for the control run.
+Compare `pack` time in `[gs-readback]` at matched target and wait counts,
+alongside `[stall-detail]` game-thread CPU time. A lower pack time is the
+expected improvement. The change targets readback-heavy scenes. It does
+not address the early CPU-only spikes around movie and sound setup.
