@@ -40,6 +40,7 @@ void mc_call(RpcCall *rc);
 
 /* iso.c */
 extern u64 iso_stall_read_ns;       /* ROR_STALLTRACE elapsed host read time */
+void iso_read_ahead(int enabled);
 int iso_open(const char *path);
 typedef enum { ISO_READ_BOOT, ISO_READ_DIRECTORY, ISO_READ_CDVD, ISO_READ_FILEIO } IsoReadSource;
 int iso_read(u32 lsn, u32 count, void *dst, IsoReadSource source);

@@ -1,6 +1,7 @@
 /* iso.c — read-only access to the game disc image (ISO9660, 2048-byte
  * sectors). */
 #include <ctype.h>
+#include <pthread.h>
 #include "iop.h"
 #include "plat.h"
 
@@ -9,9 +10,144 @@ static int stall_trace;
 u64 iso_stall_read_ns;
 static u32 root_lba, root_size;
 
+/* Two bounded windows with a separate file cursor. The worker publishes
+ * only completed host reads. EE memory and RPC state belong to the game
+ * thread, which falls back to the original read on a cache miss. */
+#define SECTOR_BYTES 2048u
+#define AHEAD_SECTORS 4096u
+static int want_ahead = 1;
+static FILE *ahead_file;
+static pthread_t ahead_thread;
+static pthread_mutex_t ahead_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t ahead_work = PTHREAD_COND_INITIALIZER;
+static struct {
+    u8 *data;
+    u64 first, count;
+} ahead_window[2];
+static u64 ahead_next, ahead_inflight;
+static int ahead_pending, ahead_busy, ahead_stop, ahead_slot;
+static u64 ahead_hits, ahead_misses, ahead_saved;
+
+void iso_read_ahead(int enabled) { want_ahead = enabled; }
+
+static void *ahead_run(void *unused) {
+    (void)unused;
+    pthread_mutex_lock(&ahead_lock);
+    while (!ahead_stop) {
+        if (!ahead_pending) {
+            pthread_cond_wait(&ahead_work, &ahead_lock);
+            continue;
+        }
+        u64 first = ahead_next;
+        int slot = ahead_slot;
+        ahead_slot ^= 1;
+        ahead_pending = 0;
+        ahead_busy = 1;
+        ahead_inflight = first;
+        ahead_window[slot].count = 0;
+        pthread_mutex_unlock(&ahead_lock);
+
+        size_t got = 0;
+        if (plat_fseek64(ahead_file, first * SECTOR_BYTES) == 0)
+            got = fread(ahead_window[slot].data, SECTOR_BYTES, AHEAD_SECTORS, ahead_file);
+
+        pthread_mutex_lock(&ahead_lock);
+        ahead_window[slot].first = first;
+        ahead_window[slot].count = got;
+        ahead_busy = 0;
+    }
+    pthread_mutex_unlock(&ahead_lock);
+    return NULL;
+}
+
+static void ahead_close(void) {
+    if (!ahead_file) return;
+    pthread_mutex_lock(&ahead_lock);
+    ahead_stop = 1;
+    pthread_cond_signal(&ahead_work);
+    pthread_mutex_unlock(&ahead_lock);
+    pthread_join(ahead_thread, NULL);
+    fclose(ahead_file);
+    ahead_file = NULL;
+    for (int i = 0; i < 2; i++) {
+        free(ahead_window[i].data);
+        ahead_window[i].data = NULL;
+        ahead_window[i].count = 0;
+    }
+}
+
+static void ahead_open(const char *path) {
+    static int cleanup_registered;
+    if (!want_ahead) return;
+    ahead_file = plat_fopen(path, "rb");
+    if (!ahead_file) return;
+    for (int i = 0; i < 2; i++)
+        ahead_window[i].data = malloc((size_t)AHEAD_SECTORS * SECTOR_BYTES);
+    ahead_stop = ahead_pending = ahead_busy = ahead_slot = 0;
+    ahead_hits = ahead_misses = ahead_saved = 0;
+    if (!ahead_window[0].data || !ahead_window[1].data ||
+        pthread_create(&ahead_thread, NULL, ahead_run, NULL) != 0) {
+        fclose(ahead_file);
+        ahead_file = NULL;
+        free(ahead_window[0].data);
+        free(ahead_window[1].data);
+        return;
+    }
+    if (!cleanup_registered && atexit(ahead_close) == 0) cleanup_registered = 1;
+}
+
+/* Copy any cached prefix and ask for a window beyond this request. Keep
+ * the current window when possible and avoid submitting duplicate work. */
+static u32 ahead_read(u32 lsn, u32 count, u8 *dst) {
+    if (!ahead_file || !count) return 0;
+    u64 end = (u64)lsn + count;
+    u64 next = end;
+    u32 cached = 0;
+    pthread_mutex_lock(&ahead_lock);
+    for (int i = 0; i < 2 && cached < count; i++) {
+        u64 at = (u64)lsn + cached;
+        for (int slot = 0; slot < 2; slot++) {
+            u64 first = ahead_window[slot].first;
+            u64 limit = first + ahead_window[slot].count;
+            if (at < first || at >= limit) continue;
+            u64 n = (limit < end ? limit : end) - at;
+            memcpy(dst + (size_t)cached * SECTOR_BYTES,
+                   ahead_window[slot].data + (size_t)(at - first) * SECTOR_BYTES,
+                   (size_t)n * SECTOR_BYTES);
+            cached += (u32)n;
+            break;
+        }
+    }
+    for (int i = 0; i < 2; i++) {
+        for (int slot = 0; slot < 2; slot++) {
+            u64 first = ahead_window[slot].first;
+            u64 limit = first + ahead_window[slot].count;
+            if (next >= first && next < limit) next = limit;
+        }
+    }
+    int covered = next - end >= AHEAD_SECTORS / 2;
+    int loading = ahead_busy && ahead_inflight <= next && next < ahead_inflight + AHEAD_SECTORS;
+    if (!covered && !loading) {
+        ahead_next = next;
+        ahead_pending = 1;
+        pthread_cond_signal(&ahead_work);
+    }
+    pthread_mutex_unlock(&ahead_lock);
+    ahead_hits += cached == count;
+    ahead_misses += cached != count;
+    ahead_saved += cached;
+    if (stall_trace && ((ahead_hits + ahead_misses) % 128 == 0 || (count >= 256 && cached))) {
+        rt_log("[cdvd-ahead] tick=%llu lsn=%u sectors=%u cached=%u | hits=%llu fallback=%llu cached-sectors=%llu\n",
+               (unsigned long long)g_now, lsn, count, cached, (unsigned long long)ahead_hits,
+               (unsigned long long)ahead_misses, (unsigned long long)ahead_saved);
+    }
+    return cached;
+}
+
 int iso_open(const char *path) {
     const char *trace = getenv("ROR_STALLTRACE");
     stall_trace = trace && atoi(trace) > 0;
+    ahead_close();
     if (iso) { fclose(iso); iso = 0; }
     iso = plat_fopen(path, "rb");
     if (!iso) return 0;
@@ -19,11 +155,22 @@ int iso_open(const char *path) {
     if (!iso_read(16, 1, pvd, ISO_READ_BOOT) || memcmp(pvd + 1, "CD001", 5) != 0) { fclose(iso); iso = 0; return 0; }
     root_lba = rd32(pvd + 156 + 2);
     root_size = rd32(pvd + 156 + 10);
+    ahead_open(path);
     return 1;
 }
 
 int iso_read(u32 lsn, u32 count, void *dst, IsoReadSource source) {
     if (!iso) return 0;
+    if (source == ISO_READ_CDVD && count) {
+        u32 cached = ahead_read(lsn, count, dst);
+        if (cached == count) return 1;
+        /* A short cache window leaves the remaining sectors to the normal read. */
+        if (cached) {
+            dst = (u8 *)dst + (size_t)cached * SECTOR_BYTES;
+            lsn += cached;
+            count -= cached;
+        }
+    }
     u64 started = stall_trace ? plat_time_ns() : 0;
     u64 cpu_start = started ? plat_thread_cpu_ns() : 0;
     int seek = plat_fseek64(iso, (u64)lsn * 2048);
