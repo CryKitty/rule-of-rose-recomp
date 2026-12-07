@@ -60,7 +60,7 @@ if WINDOWS:
 else:
     TARGET = ['-target', 'x86_64-linux-gnu.2.31']
     CFLAGS = TARGET + COMMON
-    LINK_LIBS = ['-lm', '-lpthread', '-ldl']
+    LINK_LIBS = ['-lm', '-lpthread', '-ldl', '-lrt']
 
 
 class BuildError(Exception):
@@ -489,12 +489,13 @@ def build_in(iso, out, jobs, work, trace_calls=False):
             st['finished'] = True
 
     progress(95, 'Finishing')
+    strip_flags = [] if trace_calls else ['-s']
     libdir = os.path.join(KIT, 'rt', 'lib')
     prebuilt = sorted(os.path.join(libdir, n) for n in os.listdir(libdir) if n.endswith(('.o', '.a')))
     with open(os.path.join(work, 'link.rsp'), 'w', encoding='utf-8') as f:      # a response file: the command line stays short
         for p in objs + prebuilt:
             f.write('"%s"\n' % p.replace('\\', '/'))
-    run([zig, 'cc'] + TARGET + ['-o', 'ror-game' + EXE, '@link.rsp'] + LINK_LIBS + ['-s'], work, env, log)
+    run([zig, 'cc'] + TARGET + ['-o', 'ror-game' + EXE, '@link.rsp'] + LINK_LIBS + strip_flags, work, env, log)
 
     progress(99, 'Finishing')
     with open(os.path.join(work, 'ror-game.stamp'), 'w', encoding='utf-8') as f:

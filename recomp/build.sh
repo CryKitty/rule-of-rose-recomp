@@ -52,10 +52,10 @@ export -f compile; export CLANG INC CFLAGS OBJ GEN
 ls "$GEN"/fn_*.c recomp/rt/*.c recomp/rt/hw/*.c | xargs -P "$(nproc)" -I{} bash -c 'compile {}'
 for o in "$OBJ"/fn_*.o; do [ -e "$GEN/$(basename "${o%.o}").c" ] || rm -f "$o"; done
 if [ "${ROR_TOOLCHAIN:-private}" = system ]; then
-  $CLANG -o "$OUT" "$OBJ"/*.o -lm -ldl -lpthread
+  $CLANG -o "$OUT" "$OBJ"/*.o -lm -ldl -lpthread -lrt
 else
   $CLANG -o "$OUT" -nostdlib $E/lib/x86_64-linux-gnu/crt1.o $E/lib/x86_64-linux-gnu/crti.o \
-    "$OBJ"/*.o $L/libm.so.6 $L/libc.so.6 $E/lib/x86_64-linux-gnu/libc_nonshared.a \
+    "$OBJ"/*.o $L/libm.so.6 $L/librt.so.1 $L/libc.so.6 $E/lib/x86_64-linux-gnu/libc_nonshared.a \
     $E/lib/gcc/x86_64-linux-gnu/14/libgcc.a $E/lib/x86_64-linux-gnu/crtn.o \
     -Wl,--dynamic-linker=/lib64/ld-linux-x86-64.so.2
 fi
