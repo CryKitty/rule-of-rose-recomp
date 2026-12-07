@@ -19,7 +19,8 @@
  *
  *   void audio_init(int realtime);   optional; realtime = 0 (--no-sync runs)
  *                                    keeps the device closed, WAV still written
- *   void audio_frame(void);          once per video frame
+ *   void audio_frame(void);
+void audio_frame_output(int audible);          once per video frame
  *   void audio_shutdown(void);       optional; also runs at normal process exit
  *
  * Env: ROR_WAV=path  dump everything mixed;  ROR_NOAUDIO=1  no device. */
@@ -29,6 +30,7 @@
 void rxsnd_mix(s16 *out, int frames);
 void audio_init(int realtime);
 void audio_frame(void);
+void audio_frame_output(int audible);
 void audio_shutdown(void);
 
 #define RATE 48000
@@ -139,7 +141,7 @@ void audio_init(int rt) {
     }
     if (realtime && !getenv("ROR_NOAUDIO")) adev_open();
 }
-void audio_frame(void) {
+void audio_frame_output(int audible) {
     if (!inited) audio_init(1);
     static u64 field;
     s16 pcm[MAX_FIELD_SAMPLES * 2];
@@ -149,5 +151,7 @@ void audio_frame(void) {
         fwrite(pcm, 1, (size_t)n * 4, wav); wav_bytes += (u32)n * 4;
         if (++wav_calls % 250 == 0) { wav_header(); fflush(wav); }      /* keep the file valid if the run is killed */
     }
-    if (realtime) slow_play(pcm, n);
+    if (realtime && audible) slow_play(pcm, n);
 }
+
+void audio_frame(void) { audio_frame_output(1); }

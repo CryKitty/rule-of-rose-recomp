@@ -116,3 +116,20 @@ Compare `pack` time in `[gs-readback]` at matched target and wait counts,
 alongside `[stall-detail]` game-thread CPU time. A lower pack time is the
 expected improvement. The change targets readback-heavy scenes. It does
 not address the early CPU-only spikes around movie and sound setup.
+
+### USA splash fast-forward
+
+**Game → Fast-forward USA splash screens** defaults to On
+(`game/skip_splash`, `--skip-splash on|off`). On SLUS-21448 it drops the
+runtime's pacing sleeps and speaker output during the first 2,099
+vblanks of an interactive boot. The window, live input, guest startup,
+and sound mixing continue. Keyboard input can end fast-forward early.
+Presentation and guest CPU cost still limit speed. The title still
+requires the game's normal Start press. Other editions and scripted,
+screenshot or headless runs use their usual timing.
+
+Compare power-on to title time with the same Deck settings and option on
+and off. Check the `[boot] splash fast-forward ended` line and confirm
+that the missing-card prompt still accepts input, the title waits for
+Start, and a manual Load Game works. Also check the no-input boot and a
+boot where the player presses Start during the logos.

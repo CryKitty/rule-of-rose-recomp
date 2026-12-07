@@ -14,8 +14,13 @@
 void pad_set_state(u16 buttons, u8 rx, u8 ry, u8 lx, u8 ly) __attribute__((weak));
 void pad_update(u64 frame, u16 kbd, int live);   /* rt/pad.c: keyboard word + gamepad -> the emulated pad */
 int  pad_fake(void);                             /* rt/pad.c: ROR_PAD_FAKE is set */
-void audio_init(int realtime); void audio_frame(void);
+void audio_init(int realtime); void audio_frame_output(int audible);
 double wide_aspect(void);                /* rt/wide.c: --wide aspect, 0 = off */
+
+/* End before the earliest documented USA title prompt. This changes host
+ * pacing only: the guest still runs its startup and receives live input. */
+static int skip_splash = 1;
+void video_skip_splash(int enabled) { skip_splash = enabled; }
 
 static int want_window = 1, shot_every, max_frames, no_sync;
 static u64 frame_no, last_prims;
@@ -367,7 +372,9 @@ void video_present(void) {
     if (!gpu || shot_due || (want_window && win_open && !gpu_swap)) have = gs_get_frame(&px, &w, &h);
     else if (!gpu_swap) gs_hw_show(0, 0, 0, 0, 0, 0, 0, 0, 64);          /* no window: just let the GPU finish the frame */
     u64 audio_start = stall_clock();
-    audio_frame();
+    int fast_boot = skip_splash && ror_game.ntsc && want_window && !script_n &&
+                    !no_sync && !shot_every && frame_no < 2100;
+    audio_frame_output(!fast_boot);
     if (audio_start) stall_phase.audio = plat_time_ns() - audio_start;
     if (frame_no % 500 == 0 && getenv("ROR_FPSLOG")) {            /* unthrottled speed per 500 frames */
         static u64 last, lastc; u64 now = plat_time_ns(), nowc = plat_cpu_ns();
@@ -517,8 +524,14 @@ void video_present(void) {
         rt_log("[video] %llu frames, %llu primitives drawn\n", (unsigned long long)frame_no, (unsigned long long)g_gs_prims);
         exit(0);
     }
-    perf_show_ns += plat_time_ns() - perf_in; perf_show_gpu += (&hw_stat_wait_ns ? hw_stat_wait_ns : 0) - perf_gw; perf_paced = !no_sync && !fast;
-    if (!no_sync && !fast) {                         /* pace to the field rate */
+    if (fast_boot && pad_buttons != 0xFFFF) {
+        skip_splash = 0;
+        fast_boot = 0;
+    }
+    if (ror_game.ntsc && skip_splash && frame_no == 2100 && want_window && !script_n && !no_sync && !shot_every)
+        rt_log("[boot] splash fast-forward ended at vblank 2100\n");
+    perf_show_ns += plat_time_ns() - perf_in; perf_show_gpu += (&hw_stat_wait_ns ? hw_stat_wait_ns : 0) - perf_gw; perf_paced = !no_sync && !fast && !fast_boot;
+    if (!no_sync && !fast && !fast_boot) {                         /* pace to the field rate */
         u64 now = plat_time_ns();
         if (!pace_next) pace_next = now;
         pace_next += VIDEO_FIELD_NS;
