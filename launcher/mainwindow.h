@@ -181,6 +181,7 @@ private:
     Toggle *m_sound = nullptr;
     Toggle *m_memcard = nullptr;
     Toggle *m_cdvdAhead = nullptr;
+    Toggle *m_batchReadback = nullptr;
     Overlay *m_options = nullptr;
     Overlay *m_controls = nullptr;
     Veil *m_veil = nullptr;

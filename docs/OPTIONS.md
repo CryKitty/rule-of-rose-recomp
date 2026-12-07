@@ -91,3 +91,20 @@ for large covered requests and aggregate hits and fallbacks every 128
 requests. The sequential ranges should show cache hits and fewer or
 shorter ISO-heavy stalls. Similar or longer CDVD stalls despite hits
 would refute a practical improvement for that route.
+
+### GPU readback batching
+
+**Game → Batch GPU readbacks** defaults to On
+(`video/batch_gs_readback`, `--batch-gs-readback on|off`).
+The Vulkan renderer groups render-target downloads that serve the same
+CPU consumer. It waits before the consumer runs and applies the downloaded
+pixels to GS memory in the original target order. Requests with pending
+uploads that depend on earlier readbacks separate batches.
+
+Compare the same route and video options with batching Off and On and
+`ROR_STALLTRACE=1 ROR_PERFLOG=2`. The `[gs-readback]` lines report target
+and wait counts at each GS vblank. At equivalent scenes, waits should
+fall while target counts remain similar. Check the `[stall]` submit count,
+GPU wait and gap, and `[stall-detail]` outside-video wall time. If waits
+remain near one per target in the heavy cluster, the requests are arriving
+at separate CPU consumption points and this batching cannot combine them.

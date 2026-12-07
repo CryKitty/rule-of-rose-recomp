@@ -2103,6 +2103,8 @@ static int hw_tx_rt = -1, hw_tx_x, hw_tx_y, hw_tx_w, hw_tx_h;
 static int hw_clut_ticket[64];
 static u32 *hw_frame_px; static size_t hw_frame_cap;
 static u64 hw_stat_downloads, hw_stat_lines;
+static int batch_readback = 1, report_readback;
+static u32 readback_targets, readback_waits;
 
 static void tex_hw_forget(TexEnt *e) { if (e->hw_valid) { hw_tex_destroy(e->hwtex); e->hw_valid = 0; hwi_texgone++; } }
 
@@ -3315,6 +3317,18 @@ static void hwg_rt_sync(HRt *r) {
     free(tmp);
     r->cx1 = r->cx0 = 0;
 }
+/* Materialize in target order so overlapping VRAM pages retain the same
+ * ownership as sequential downloads. */
+static void hwg_apply_download(HRt *r, const u32 *pixels) {
+    int w = (int)r->fbw * 64;
+    for (int y = 0; y < r->rows; y++) {
+        for (int x = 0; x < w; x++) vram[a32(swz32, r->fbp, r->fbw, (u32)x, (u32)y)] = pixels[y * w + x];
+        xfer_bump(PSMCT32, r->fbp, r->fbw, 0, (u32)w - 1, (u32)y);
+    }
+    r->gpu_dirty = 0; state_dirty = 1; hw_stat_downloads++;
+    readback_targets++;
+}
+
 /* Bring vram[] up to date with the image (waits for the GPU). */
 static void hwg_rt_download(HRt *r) {
     if (!r->gpu_dirty) return;
@@ -3322,18 +3336,56 @@ static void hwg_rt_download(HRt *r) {
     int w = (int)r->fbw * 64, h = r->rows;
     u32 *tmp = malloc((size_t)w * (size_t)h * 4);
     hw_rt_download(r->hw, 0, 0, w, h, tmp);
-    for (int y = 0; y < h; y++) {
-        for (int x = 0; x < w; x++) vram[a32(swz32, r->fbp, r->fbw, (u32)x, (u32)y)] = tmp[y * w + x];
-        xfer_bump(PSMCT32, r->fbp, r->fbw, 0, (u32)w - 1, (u32)y);
-    }
+    readback_waits++;
+    hwg_apply_download(r, tmp);
     free(tmp);
-    r->gpu_dirty = 0; state_dirty = 1; hw_stat_downloads++;
 }
+
+typedef struct {
+    int n;
+    size_t bytes;
+    HRt *targets[HW_MAXRT];
+    const u32 *pixels[HW_MAXRT];
+} ReadbackBatch;
+
+static void hwg_finish_downloads(ReadbackBatch *batch) {
+    if (!batch->n) return;
+    hw_flush();
+    readback_waits++;
+    for (int i = 0; i < batch->n; i++)
+        hwg_apply_download(batch->targets[i], batch->pixels[i]);
+    batch->n = 0;
+    batch->bytes = 0;
+}
+
+static void hwg_request_download(ReadbackBatch *batch, HRt *r) {
+    if (!r->gpu_dirty) return;
+    if (!batch_readback) { hwg_rt_download(r); return; }
+    /* A pending upload takes its bytes from VRAM. Apply earlier readbacks
+     * before it, just as the sequential path would. */
+    if (r->cx1 > r->cx0) {
+        hwg_finish_downloads(batch);
+        hwg_rt_sync(r);
+    }
+    int w = (int)r->fbw * 64, h = r->rows;
+    const u32 *pixels = hw_rt_queue_download(r->hw, w, h, batch->bytes);
+    if (!pixels) {
+        hwg_finish_downloads(batch);
+        pixels = hw_rt_queue_download(r->hw, w, h, 0);
+        if (!pixels) { hwg_rt_download(r); return; }
+    }
+    batch->targets[batch->n] = r;
+    batch->pixels[batch->n++] = pixels;
+    batch->bytes += (size_t)w * (size_t)h * 4;
+}
+
 static void hwg_cpu_needs(const PageSet *pages) {
+    ReadbackBatch batch = {0};
     for (int i = 0; i < HW_MAXRT; i++) if (hrt[i].used && hrt[i].gpu_dirty) {
         PageSet ps; hrt_pages(&hrt[i], &ps);
-        if (ps_meet(&ps, pages)) hwg_rt_download(&hrt[i]);
+        if (ps_meet(&ps, pages)) hwg_request_download(&batch, &hrt[i]);
     }
+    hwg_finish_downloads(&batch);
 }
 static void hwg_cpu_wrote_all(void) {
     for (int i = 0; i < HW_MAXRT; i++) if (hrt[i].used) hrt_cpu_rect(&hrt[i], 0, 0, (int)hrt[i].fbw * 64, hrt[i].hrows);
@@ -3698,6 +3750,7 @@ static void hwg_sync(void) {
     hwg_apply_cluts();
 }
 static int hwg_clut(const ClutDesc *d, u32 seq) {
+    ReadbackBatch batch = {0};
     u32 pg = d->cbp >> 5;
     for (int i = 0; i < HW_MAXRT; i++) {
         HRt *r = &hrt[i];
@@ -3707,6 +3760,7 @@ static int hwg_clut(const ClutDesc *d, u32 seq) {
         s32 po = (s32)pg - (s32)(r->fbp >> 5);
         if (d->csm == 0 && d->cpsm == PSMCT32 && !(d->cbp & 31) && po >= 0 && clut_njobs < 64) {
             int x = (int)((u32)po % r->fbw) * 64, y = (int)((u32)po / r->fbw) * 32;
+            hwg_finish_downloads(&batch);
             hwg_rt_sync(r);
             int t = hw_rt_copy_async(r->hw, x, y, 16, 16);
             if (t >= 0) {
@@ -3716,9 +3770,13 @@ static int hwg_clut(const ClutDesc *d, u32 seq) {
                 return 1;
             }
         }
-        if (clut_njobs) hwg_sync();
-        hwg_rt_download(r);
+        if (clut_njobs) {
+            hwg_finish_downloads(&batch);
+            hwg_sync();
+        }
+        hwg_request_download(&batch, r);
     }
+    hwg_finish_downloads(&batch);
     return 0;
 }
 
@@ -3727,6 +3785,7 @@ static void hwg_xfer_begin(void) {
     u32 dbp = (r_bitblt >> 32) & 0x3FFF, dbw = (r_bitblt >> 48) & 63, dpsm = (r_bitblt >> 56) & 63;
     int dsax = (int)((r_trxpos >> 32) & 0x7FF), dsay = (int)((r_trxpos >> 48) & 0x7FF), w = (int)(r_trxreg & 0xFFF), h = (int)((r_trxreg >> 32) & 0xFFF);
     hw_tx_rt = -1;
+    ReadbackBatch batch = {0};
     for (int i = 0; i < HW_MAXRT; i++) {
         HRt *r = &hrt[i];
         if (!r->used) continue;
@@ -3740,10 +3799,11 @@ static void hwg_xfer_begin(void) {
         }
         PageSet ps; hrt_pages(r, &ps);
         if (ps_meet(&ps, &tx_pages)) {                                  /* foreign data over the target: back to local memory */
-            hwg_rt_download(r);
+            hwg_request_download(&batch, r);
             hrt_cpu_rect(r, 0, 0, (int)r->fbw * 64, r->hrows);
         }
     }
+    hwg_finish_downloads(&batch);
 }
 static void hwg_xfer_data(void) {
     if (hw_tx_rt < 0) return;
@@ -4218,6 +4278,12 @@ void gs_vblank(int start) {
         p_csr |= 8;
         if (!(g_gs_imr & 0x800)) intc_raise(INTC_GS);
         g_gs_frames++;
+#ifdef GS_HW
+        if (report_readback && readback_targets)
+            rt_log("[gs-readback] vblank %llu targets %u waits %u\n",
+                   (unsigned long long)g_gs_frames, readback_targets, readback_waits);
+        readback_targets = readback_waits = 0;
+#endif
         q_publish();
         state_dirty = 1;        /* re-resolve once per frame: keeps the current texture's age fresh for tex_age */
         tex_age();
@@ -4273,6 +4339,13 @@ static int disp_rect(u64 *pfb, u64 *pdp, u32 *pfbp, u32 *pfbw, u32 *ppsm, u32 *p
 static int want_gpu, want_internal = 4, want_fsr3, want_fg;
 void gs_fsr3(int want) { want_fsr3 = want; }
 void gs_framegen(int kind) { want_fg = kind; }
+void gs_batch_readback(int enabled) {
+#ifdef GS_HW
+    batch_readback = enabled;
+#else
+    (void)enabled;
+#endif
+}
 void gs_renderer(int gpu, int internal) { want_gpu = gpu; want_internal = internal < 1 ? 1 : internal > 8 ? 8 : internal; }
 #ifdef GS_HW
 int gs_hw_active(void) { return hw_on; }
@@ -4427,6 +4500,10 @@ int gs_get_frame(u32 **pixels, int *w, int *h) {
 }
 
 void gs_init(void) {
+#ifdef GS_HW
+    const char *stall_trace = getenv("ROR_STALLTRACE");
+    report_readback = stall_trace && atoi(stall_trace) > 0;
+#endif
 #ifdef GS_HW
     {   const char *e = getenv("ROR_GS_HW");        /* replay tool: internal resolution scale; unset or 0: software */
         if (e && atoi(e) > 0) gs_renderer(1, atoi(e));

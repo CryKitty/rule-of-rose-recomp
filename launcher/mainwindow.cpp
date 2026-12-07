@@ -550,6 +550,7 @@ QWidget *MainWindow::buildOptions()
     m_sound = new Toggle;
     m_memcard = new Toggle;
     m_cdvdAhead = new Toggle;
+    m_batchReadback = new Toggle;
     m_pad = new Segmented({"Auto", "Xbox", "PlayStation", "Off"});
     row(g, 0, "Sound", m_sound);
     row(g, 1, "Memory card inserted", m_memcard);
@@ -557,13 +558,17 @@ QWidget *MainWindow::buildOptions()
     m_deadzone = sliderRow(g, 3, "Stick dead zone", "game/pad_deadzone", 0, 90, 24, Percent,
                            &m_deadzoneLabel);
     row(g, 4, "Disc read-ahead", m_cdvdAhead);
-    helper(g, 5 * rowH + 8, "Auto: an Xbox-style pad if there is one, else a PlayStation pad. The keyboard always works.");
-    helper(g, 5 * rowH + 34, "Without a card the game cannot save or load. Saves are kept in");
+    row(g, 5, "Batch GPU readbacks", m_batchReadback);
+    helper(g, 6 * rowH + 2, "Auto: an Xbox-style pad if there is one, else a PlayStation pad. The keyboard always works.");
+    helper(g, 6 * rowH + 24, "Without a card the game cannot save or load. Saves are kept in");
     m_savePath = makeLabel(g, serif(15, Italic, 0.2), chalkDim);
-    m_savePath->setGeometry(0, 5 * rowH + 56, w, 22);
+    m_savePath->setGeometry(0, 6 * rowH + 46, w, 22);
     setElided(m_savePath, QDir::toNativeSeparators(saveDir()), Qt::ElideMiddle);
     m_sound->setChecked(s.value("game/sound", true).toBool());
     m_memcard->setChecked(s.value("game/memcard", true).toBool());
+    m_batchReadback->setChecked(s.value("video/batch_gs_readback", true).toBool());
+    connect(m_batchReadback, &QAbstractButton::toggled, this,
+            [](bool on) { QSettings().setValue("video/batch_gs_readback", on); });
     m_cdvdAhead->setChecked(s.value("game/cdvd_read_ahead", true).toBool());
     connect(m_cdvdAhead, &QAbstractButton::toggled, this,
             [](bool on) { QSettings().setValue("game/cdvd_read_ahead", on); });
@@ -775,6 +780,8 @@ QStringList MainWindow::gameArguments() const
     const bool gpu = m_renderer->current() == 1;
     args << "--renderer" << (gpu ? "gpu" : "software");
     if (gpu) {
+        if (!m_batchReadback->isChecked())
+            args << "--batch-gs-readback" << "off";
         opt("--internal", m_internal->currentValue().toInt(), 4);
         if (!m_vsync->isChecked())
             args << "--vsync" << "0";
