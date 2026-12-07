@@ -156,6 +156,8 @@ static uint64_t hw_now_ns(void) {
 /* Per-vblank CPU costs on the game thread. Fence waits can overlap the
  * measured phases, so report them separately as a subset of their time. */
 static int tex_profile_on;
+static int stall_trace;
+uint64_t hw_stall_acquire_ns, hw_stall_present_ns;
 static struct {
     uint64_t prepare_ns, allocate_ns, upload_ns, mip_ns, wait_ns, reap_ns, pixels;
     unsigned created, reaped;
@@ -472,6 +474,8 @@ int hw_start(int scale) {
     queue = queues[0];
     is_game = 1;
     tex_profile_on = getenv("ROR_HW_TEXPROFILE") != 0;
+    const char *trace = getenv("ROR_STALLTRACE");
+    stall_trace = trace && atoi(trace) > 0;
     VkSamplerCreateInfo si = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
     si.magFilter = si.minFilter = VK_FILTER_NEAREST; si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     CHECK(vkCreateSampler(dev, &si, 0, &sampler));
@@ -1566,6 +1570,13 @@ static void present_failed(int what, int code) {
     said |= 1u << what;
     fprintf(stderr, "[gs_hw] nothing is shown: %s (code %d)\n", why[what], code);
 }
+static VkResult swap_acquire(VkSemaphore sem, uint32_t *idx) {
+    uint64_t started = stall_trace && is_game ? hw_now_ns() : 0;
+    VkResult result = vkAcquireNextImageKHR(dev, swp, ~0ull, sem, VK_NULL_HANDLE, idx);
+    if (started) hw_stall_acquire_ns += hw_now_ns() - started;
+    return result;
+}
+
 void hw_present(int rt, int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh, int ww, int wh, int linear, int sat64) {
     if (!surf) { present_failed(0, 0); return; }
     if ((!swp || (int)swext.width != ww || (int)swext.height != wh) && ww > 0 && wh > 0) {
@@ -1576,12 +1587,12 @@ void hw_present(int rt, int sx, int sy, int sw, int sh, int dx, int dy, int dw, 
     if (!swp) return;
     uint32_t idx = 0;
     VkSemaphore sem_acq = sem_acq_[sem_k % SW_SEMS], sem_done = sem_done_[sem_k % SW_SEMS];
-    VkResult ar = vkAcquireNextImageKHR(dev, swp, ~0ull, sem_acq, VK_NULL_HANDLE, &idx);
+    VkResult ar = swap_acquire(sem_acq, &idx);
     if (ar == VK_ERROR_OUT_OF_DATE_KHR) {
         hw_flush();
         pthread_mutex_lock(&qm[0]); pthread_mutex_lock(&qm[1]); vkDeviceWaitIdle(dev); int okc = swap_create(ww, wh); pthread_mutex_unlock(&qm[1]); pthread_mutex_unlock(&qm[0]);
         if (!okc) return;
-        ar = vkAcquireNextImageKHR(dev, swp, ~0ull, sem_acq, VK_NULL_HANDLE, &idx);
+        ar = swap_acquire(sem_acq, &idx);
     }
     if (ar != VK_SUCCESS && ar != VK_SUBOPTIMAL_KHR) { present_failed(2, (int)ar); return; }
     emit_batch(); end_rendering(); begin_cb();
@@ -1601,9 +1612,11 @@ void hw_present(int rt, int sx, int sy, int sw, int sh, int dx, int dy, int dw, 
     sem_k++;
     submit_cb(sem_acq, sem_done, async_on && is_game && !grabbed);
     VkPresentInfoKHR pi = { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, 0, 1, &sem_done, 1, &swp, &idx, 0 };
+    uint64_t started = stall_trace && is_game ? hw_now_ns() : 0;
     pthread_mutex_lock(&qm[qi]);
     VkResult pr = vkQueuePresentKHR(queues[qi], &pi);
     pthread_mutex_unlock(&qm[qi]);
+    if (started) hw_stall_present_ns += hw_now_ns() - started;
     if (pr != VK_SUCCESS && pr != VK_SUBOPTIMAL_KHR && pr != VK_ERROR_OUT_OF_DATE_KHR) present_failed(3, (int)pr);
 }
 static void need_staging(size_t bytes) { if (soff + bytes > slimit) hw_flush(); if (bytes > st_cap) die("staging too small", 0); }

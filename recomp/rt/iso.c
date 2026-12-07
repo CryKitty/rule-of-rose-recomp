@@ -5,9 +5,13 @@
 #include "plat.h"
 
 static FILE *iso;
+static int stall_trace;
+u64 iso_stall_read_ns;
 static u32 root_lba, root_size;
 
 int iso_open(const char *path) {
+    const char *trace = getenv("ROR_STALLTRACE");
+    stall_trace = trace && atoi(trace) > 0;
     if (iso) { fclose(iso); iso = 0; }
     iso = plat_fopen(path, "rb");
     if (!iso) return 0;
@@ -20,8 +24,11 @@ int iso_open(const char *path) {
 
 int iso_read(u32 lsn, u32 count, void *dst) {
     if (!iso) return 0;
-    if (plat_fseek64(iso, (u64)lsn * 2048) != 0) return 0;
-    size_t got = fread(dst, 2048, count, iso);
+    u64 started = stall_trace ? plat_time_ns() : 0;
+    int seek = plat_fseek64(iso, (u64)lsn * 2048);
+    size_t got = seek == 0 ? fread(dst, 2048, count, iso) : 0;
+    if (started) iso_stall_read_ns += plat_time_ns() - started;
+    if (seek != 0) return 0;
     if (got < count) memset((u8 *)dst + got * 2048, 0, (count - got) * 2048);   /* past end: zeros */
     return 1;
 }
