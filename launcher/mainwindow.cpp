@@ -288,14 +288,15 @@ QWidget *MainWindow::buildControls()
     return root;
 }
 
-// The Cheats panel: Jennifer's running speed (--run-speed) and full speed
-// while the game loads (--load-turbo). Both off by default; saved to
-// QSettings here, turned into game switches by gameArguments().
+// The Cheats panel: Jennifer's running speed (--run-speed), full speed
+// while the game loads (--load-turbo) and the Spanish text fix (--fix-text).
+// All off by default; saved to QSettings here, turned into game switches by
+// gameArguments().
 QWidget *MainWindow::buildCheats()
 {
     const int w = 560, rowH = 46;
     auto *root = new QWidget;
-    root->resize(w, 2 * rowH + 4 * 26 + 20);
+    root->resize(w, 3 * rowH + 6 * 26 + 20);
     const QFont labelFont = serif(19, Regular, 0.2);
     auto row = [&](int i, const QString &text, QWidget *control) {
         auto *l = makeLabel(root, labelFont, chalk);
@@ -325,15 +326,23 @@ QWidget *MainWindow::buildCheats()
     connect(m_loadTurbo, &QAbstractButton::toggled, this,
             [](bool on) { QSettings().setValue("cheats/load_turbo", on); });
 
+    m_fixText = new Toggle;
+    row(2, "Fix untranslated Spanish texts", m_fixText);
+    m_fixText->setChecked(s.value("game/fix_text", false).toBool());
+    connect(m_fixText, &QAbstractButton::toggled, this,
+            [](bool on) { QSettings().setValue("game/fix_text", on); });
+
     const char *const help[] = {
         "Running speed: how fast Jennifer runs, rested and tired. 100% is the original.",
         "Faster loading: while the game reads from the disc it runs as fast as your PC",
         "allows, showing fewer pictures. Off with frame rate above the game's own,",
         "FSR 3.1 and DLSS. Music may skip during a load.",
+        "Spanish texts: the European disc left some of them in English, German or",
+        "Italian; this shows them in Spanish. Only the Spanish language changes.",
     };
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 6; ++i) {
         auto *l = makeLabel(root, serif(15, Regular, 0.2), chalkDim);
-        l->setGeometry(0, 2 * rowH + 12 + i * 26, w, 22);
+        l->setGeometry(0, 3 * rowH + 12 + i * 26, w, 22);
         setElided(l, help[i], Qt::ElideRight);
     }
     return root;
@@ -753,9 +762,10 @@ QString MainWindow::settingsLine() const
                                                 : QString("auto (default)"))
         .arg(g_threads > 0 ? g_threads : QThread::idealThreadCount())
         .arg(out.width()).arg(out.height())
-        + QString("; cheats: running speed %1%, faster loading %2")
+        + QString("; cheats: running speed %1%, faster loading %2, Spanish text fix %3")
               .arg(s.value("cheats/run_speed", 100).toInt())
-              .arg(s.value("cheats/load_turbo", false).toBool() ? "on" : "off");
+              .arg(s.value("cheats/load_turbo", false).toBool() ? "on" : "off")
+              .arg(s.value("game/fix_text", false).toBool() ? "on" : "off");
 }
 
 // What applies depends on the renderer and the mode: fullscreen uses the
@@ -876,6 +886,8 @@ QStringList MainWindow::gameArguments() const
         args << "--run-speed" << QString::number(m_runSpeed->value() / 100.0, 'f', 2);
     if (m_loadTurbo->isChecked())
         args << "--load-turbo" << "1";
+    if (m_fixText->isChecked() && m_disc.european())
+        args << "--fix-text" << "on";
     return args;
 }
 

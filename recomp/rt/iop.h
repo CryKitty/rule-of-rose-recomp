@@ -46,6 +46,11 @@ int iso_open(const char *path);
 typedef enum { ISO_READ_BOOT, ISO_READ_DIRECTORY, ISO_READ_CDVD, ISO_READ_FILEIO } IsoReadSource;
 int iso_read(u32 lsn, u32 count, void *dst, IsoReadSource source);
 int iso_find(const char *path, u32 *lsn, u32 *size);
+int iso_patch(const char *path, u32 offset, u32 size, u32 hash, const void *data, u32 len);
+
+/* textfix.c */
+void textfix_enable(int on);
+void textfix_apply(void);
 
 /* sif.c */
 void sif_send_cmd(u32 cid, u32 opt, const void *payload, u32 payload_size,

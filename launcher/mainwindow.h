@@ -190,5 +190,6 @@ private:
     Overlay *m_cheats = nullptr;
     Slider *m_runSpeed = nullptr;    // percent, 100 = the original
     Toggle *m_loadTurbo = nullptr;
+    Toggle *m_fixText = nullptr;     // --fix-text: the Spanish texts the European disc left untranslated
     Veil *m_veil = nullptr;
 };
