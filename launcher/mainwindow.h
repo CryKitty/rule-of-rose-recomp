@@ -90,6 +90,7 @@ private:
     enum Level { Info, Bad };
     QWidget *buildOptions();
     QWidget *buildControls();
+    QWidget *buildCheats();
     void selectOptionsTab(int index);
     void updateOptionStates();
     QStringList gameArguments() const;
@@ -185,5 +186,9 @@ private:
     Toggle *m_batchReadback = nullptr;
     Overlay *m_options = nullptr;
     Overlay *m_controls = nullptr;
+    // Cheats panel
+    Overlay *m_cheats = nullptr;
+    Slider *m_runSpeed = nullptr;    // percent, 100 = the original
+    Toggle *m_loadTurbo = nullptr;
     Veil *m_veil = nullptr;
 };
