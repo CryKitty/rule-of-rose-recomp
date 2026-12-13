@@ -79,6 +79,10 @@ FIX = {
     "8d8f924dad95810f": '#RAl Sr. Hoffman le encantaba#nemitir por la#nmegafonía...#F020#K003#f010#a010#w010##',  # W007
     "e40e3dc715cf3818": '#R...Se pueden meter#ncosas dentro.#K003##',  # W012
     "29fd6c2b4b312b57": "#RMientras a la princesa se#nle llenaban los ojos de lágrimas#nante una ecuación en la pizarra, dijo:#K003#r'El Sr. Hoffman da mucho#nmiedo cuando se enfada...'#K003#r*sollozo* *sollozo*#K003##",  # W003
+    "f772ce16fc566452": '#F020#RCómo guardar#n#nPuedes guardar tu progreso#nhablando con los Caballeros#nCubo que hay por el juego.#i0003#f010#a010#w010##',  # W001
+    "48579b39cc4256ab": '#R¿Sí?##',  # W002
+    "5216e1a2f3641808": '#R¿No?##',  # W002
+    "51411b95bee1ff4e": "#F020#RAcerca de los mapas#n#L#X110Puedes ver un mapa#n#L#X110seleccionándolo#n#L#X110y eligiendo#n#L#X110la opción ''Usar'' o bien#n#L#X110pulsando el botón SELECT.#i0003#f005#w005#r#F020#L#X110Puedes acercar o alejar#n#L#X110el mapa pulsando el#n#L#X110botón ¬, o desplazarte por él#n#L#X110con el joystick#n#L#X110analógico izquierdo.#i0003#f010#a010#w010##",  # W002
 }
 
 # SHA-1 prefix of a talk table with its strings -> the new strings, in order
