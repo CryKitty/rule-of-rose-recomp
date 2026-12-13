@@ -41,7 +41,8 @@ const uint F_TME = 1u, F_TEXEL = 2u, F_BILIN = 4u, F_TCC = 8u, F_FGE = 64u, F_AT
            F_SPRITE = 16777216u, F_MIP = 33554432u, F_SHBLEND = 16384u, F_DATE = 32768u, F_DATM = 65536u, F_COLCLAMP = 131072u, F_TEX24 = 4194304u, F_AEM = 8388608u;
 
 int wrap(int i, uint mode, int size, int mn, int mx, int sc) {
-    if (mode == 0u) return i & (size * sc - 1);
+    /* repeat: size is a power of two, size * sc is not at --internal 3, 5, 6, 7 */
+    if (mode == 0u) return (sc & (sc - 1)) == 0 ? i & (size * sc - 1) : i - size * sc * int(floor(float(i) / float(size * sc)));
     if (mode == 1u) return clamp(i, 0, size * sc - 1);
     if (mode == 2u) return clamp(i, mn * sc, (mx + 1) * sc - 1);
     return (i & mn) | mx;                         /* region repeat: native textures only */

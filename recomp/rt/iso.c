@@ -192,7 +192,58 @@ int iso_open(const char *path) {
     return 1;
 }
 
+/* Sectors with changed contents (iso_patch), laid over every read. */
+static struct { u32 lsn; u8 *data; } *overlay;
+static u32 n_overlay;
+
+static int iso_read_disc(u32 lsn, u32 count, void *dst, IsoReadSource source);
+
 int iso_read(u32 lsn, u32 count, void *dst, IsoReadSource source) {
+    int ok = iso_read_disc(lsn, count, dst, source);
+    if (ok)
+        for (u32 i = 0; i < n_overlay; i++)
+            if (overlay[i].lsn - lsn < count) memcpy((u8 *)dst + (size_t)(overlay[i].lsn - lsn) * SECTOR_BYTES, overlay[i].data, SECTOR_BYTES);
+    return ok;
+}
+
+static u8 *overlay_sector(u32 lsn) {
+    for (u32 i = 0; i < n_overlay; i++) if (overlay[i].lsn == lsn) return overlay[i].data;
+    u8 *d = malloc(SECTOR_BYTES);
+    if (!d || !iso_read_disc(lsn, 1, d, ISO_READ_BOOT)) { free(d); return 0; }
+    void *grown = realloc(overlay, (n_overlay + 1) * sizeof *overlay);
+    if (!grown) { free(d); return 0; }
+    overlay = grown;
+    overlay[n_overlay].lsn = lsn; overlay[n_overlay].data = d;
+    return overlay[n_overlay++].data;
+}
+
+/* Replace `size` bytes at `offset` of a disc file with `len` bytes of `data`
+ * and zeros, if the bytes there still hash (FNV-1a) to `hash`. 1 = done. */
+int iso_patch(const char *path, u32 offset, u32 size, u32 hash, const void *data, u32 len) {
+    u32 lsn, fsize;
+    if (len > size || !iso_find(path, &lsn, &fsize) || offset > fsize || size > fsize - offset) return 0;
+    u32 first = offset / SECTOR_BYTES, last = (offset + size - 1) / SECTOR_BYTES;
+    u8 *buf = malloc((size_t)(last - first + 1) * SECTOR_BYTES);
+    if (!buf) return 0;
+    for (u32 s = first; s <= last; s++) {
+        const u8 *d = overlay_sector(lsn + s);
+        if (!d) { free(buf); return 0; }
+        memcpy(buf + (size_t)(s - first) * SECTOR_BYTES, d, SECTOR_BYTES);
+    }
+    u8 *at = buf + offset % SECTOR_BYTES;
+    u32 h = 0x811C9DC5u;
+    for (u32 i = 0; i < size; i++) h = (h ^ at[i]) * 0x01000193u;
+    int ok = h == hash;
+    if (ok) {
+        memcpy(at, data, len);
+        memset(at + len, 0, size - len);
+        for (u32 s = first; s <= last; s++) memcpy(overlay_sector(lsn + s), buf + (size_t)(s - first) * SECTOR_BYTES, SECTOR_BYTES);
+    }
+    free(buf);
+    return ok;
+}
+
+static int iso_read_disc(u32 lsn, u32 count, void *dst, IsoReadSource source) {
     if (!iso) return 0;
     if (source == ISO_READ_CDVD && count) {
         u32 cached = ahead_read(lsn, count, dst);
