@@ -100,9 +100,9 @@ int video_option(const char *name, const char *value) {
         if (value && !strcmp(value, "off")) want_fg = 0; else if (value && !strcmp(value, "fsr")) want_fg = 1; else if (value && !strcmp(value, "dlss")) want_fg = 2; else return 0;
         return 1;
     }
-    if (!strcmp(name, "run-speed")) {             /* cheats: 1.0..3.0 times the running speed */
+    if (!strcmp(name, "run-speed")) {             /* cheats: 1.0..5.0 times the running speed */
         char *e; double v = value ? strtod(value, &e) : 0;
-        if (!value || !*value || *e || v < 1.0 || v > 3.0) return 0;
+        if (!value || !*value || *e || v < 1.0 || v > 5.0) return 0;
         run_speed = v > 1.0005 ? (float)v : 0.0f; return 1;
     }
     if (!strcmp(name, "load-turbo")) {

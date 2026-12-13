@@ -58,7 +58,7 @@ static void usage(const char *prog) {
         "          [--pad auto|off|xinput|playstation] [--pad-deadzone 0-90]   (gamepad; stick dead zone in percent, default 24)\n"
         "          [--cdvd-read-ahead on|off] [--batch-gs-readback on|off]   (default on)\n"
         "          [--skip-splash on|off]   (USA splash fast-forward, default on)\n"
-        "          [--run-speed 1.0-3.0] [--load-turbo 0|1]   (cheats: Jennifer's running speed; full speed while the game loads)\n"
+        "          [--run-speed 1.0-5.0] [--load-turbo 0|1]   (cheats: Jennifer's running speed; full speed while the game loads)\n"
         "          [--fix-text on|off]   (European disc: translate the Spanish texts it left in English, German or Italian; default off)\n"
         "          [--no-window] [--no-sync] [--frames N] [--shots N] [--post-shots] [--script s] [--elf path] [--interp (alone: CPU interpreter)] [-v]\n", prog);
 }

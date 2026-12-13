@@ -309,7 +309,7 @@ QWidget *MainWindow::buildCheats()
     };
     const QSettings s;
 
-    m_runSpeed = new Slider(100, 200, 100);
+    m_runSpeed = new Slider(100, 500, 100);
     row(0, "Running speed", m_runSpeed);
     m_runSpeed->move(w - 64 - m_runSpeed->width(), m_runSpeed->y());
     auto *val = makeLabel(root, serif(17, SemiBold, 0.3), chalkDim);
