@@ -491,7 +491,9 @@ def build_in(iso, out, jobs, work, trace_calls=False):
     progress(95, 'Finishing')
     strip_flags = [] if trace_calls else ['-s']
     libdir = os.path.join(KIT, 'rt', 'lib')
-    prebuilt = sorted(os.path.join(libdir, n) for n in os.listdir(libdir) if n.endswith(('.o', '.a')))
+    # an object compiled here wins over one of the same name in rt/lib (left there by an older kit unpacked over this one)
+    built = {os.path.basename(o) for o in objs}
+    prebuilt = sorted(os.path.join(libdir, n) for n in os.listdir(libdir) if n.endswith(('.o', '.a')) and n not in built)
     with open(os.path.join(work, 'link.rsp'), 'w', encoding='utf-8') as f:      # a response file: the command line stays short
         for p in objs + prebuilt:
             f.write('"%s"\n' % p.replace('\\', '/'))
